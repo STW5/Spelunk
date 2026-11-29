@@ -117,8 +117,7 @@ class McpStdioIntegrationTest {
             assertEquals(1, impact.get("affected").asInt());
 
             JsonNode rules = body(call(c, "get_business_rules", "url", "/pets"));
-            assertEquals("unavailable", rules.get("status").asString());
-            assertEquals("M3", rules.get("availableFrom").asString());
+            assertEquals("not_extracted", rules.get("status").asString());
 
             McpSchema.CallToolResult missing = c.callTool(
                     McpSchema.CallToolRequest.builder().name("get_api_flow").arguments(Map.of()).build());
@@ -142,6 +141,29 @@ class McpStdioIntegrationTest {
             assertFalse(logged.contains(argument), "usage log must not contain tool arguments: " + argument);
         }
         assertTrue(String.join("\n", stderr).contains("serving"), "server diagnostics go to stderr: " + stderr);
+    }
+
+    @Test
+    void readsStoredRulesWithSourceEvidenceWithoutInvokingAProvider() throws Exception {
+        Path db = copyOfStore("rules.db");
+        Store store = new Store();
+        Analysis.Route route = store.load(db).routes().stream()
+                .filter(r -> r.httpMethod().equals("GET") && r.path().equals("/pets"))
+                .findFirst().orElseThrow();
+        var finding = new BusinessRules.Finding("output", "pets", "", "returns the pet list",
+                List.of(new BusinessRules.Evidence(route.location().file(), route.location().line(), route.methodId())));
+        var extraction = new BusinessRules.Extraction("fixture", "2026-11-29T00:00:00Z", "fixture-hash",
+                List.of(finding));
+        store.saveRules(db, store.scanId(db), route, JSON.writeValueAsString(extraction));
+
+        try (McpSyncClient c = client(db, Collections.synchronizedList(new ArrayList<>()))) {
+            c.initialize();
+            JsonNode rules = body(call(c, "get_business_rules", "url", "GET /pets"));
+            assertEquals("extracted", rules.path("status").asString());
+            JsonNode rule = rules.path("rules").get(0);
+            assertEquals(route.location().file(), rule.path("evidence").get(0).path("file").asString());
+            assertEquals("extracted", rule.path("status").asString());
+        }
     }
 
     @Test

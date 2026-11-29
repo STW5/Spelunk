@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Query façade shared by the CLI and the MCP server. Loads the persisted graph from SQLite (reloading
@@ -25,13 +26,15 @@ public class SpelunkService {
 
     private record Loaded(String scanId, Analysis.Report report, Queries queries) {}
 
-    static final String RULES_MILESTONE = "M3";
-
     private final Store store;
+    private final RuleModel ruleModel;
+    private final JsonMapper json;
     private final Map<Path, Loaded> cache = new LinkedHashMap<>();
 
-    public SpelunkService(Store store) {
+    public SpelunkService(Store store, RuleModel ruleModel, JsonMapper json) {
         this.store = store;
+        this.ruleModel = ruleModel;
+        this.json = json;
     }
 
     // ---------------------------------------------------------------- scan
@@ -176,22 +179,97 @@ public class SpelunkService {
         return new Result(body, out.size());
     }
 
-    /** get_business_rules(url): F2 is not implemented before M3, so rules are reported unavailable. */
+    /** get_business_rules(url): reads rules from the selected scan without calling a model. */
     public synchronized Result businessRules(Path db, String url) throws IOException {
         Loaded l = load(db);
-        List<Object> matched = new ArrayList<>();
-        for (Queries.Flow f : l.queries().getApiFlow(url)) {
-            matched.add(route(f.route()));
+        List<Analysis.Route> routes = l.queries().getApiFlow(url).stream().map(Queries.Flow::route).toList();
+        Map<Analysis.Route, String> stored = store.loadRules(db, l.scanId(), routes);
+        List<Object> rules = new ArrayList<>();
+        List<Object> extractions = new ArrayList<>();
+        for (var entry : stored.entrySet()) {
+            Map<String, Object> sourceRoute = route(entry.getKey());
+            BusinessRules.Extraction data = json.readValue(entry.getValue(), BusinessRules.Extraction.class);
+            Map<String, Object> extraction = new LinkedHashMap<>();
+            extraction.put("route", sourceRoute);
+            extraction.put("model", data.model());
+            extraction.put("extractedAt", data.extractedAt());
+            extraction.put("sourceDigest", data.sourceDigest());
+            extractions.add(extraction);
+            for (BusinessRules.Finding finding : data.rules()) {
+                Map<String, Object> rule = new LinkedHashMap<>();
+                rule.put("route", sourceRoute);
+                rule.put("type", finding.type());
+                rule.put("subject", finding.subject());
+                rule.put("condition", finding.condition());
+                rule.put("outcome", finding.outcome());
+                rule.put("evidence", finding.evidence());
+                rule.put("status", "extracted");
+                rules.add(rule);
+            }
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("url", url);
-        body.put("status", "unavailable");
-        body.put("availableFrom", RULES_MILESTONE);
-        body.put("reason", "F2 business-rule extraction is not implemented yet; no rule is reported as"
-                + " extracted, verified or mismatched. Use get_api_flow for the statically extracted flow.");
-        body.put("rules", List.of());
-        body.put("matchedRoutes", matched);
-        return new Result(body, 0);
+        if (routes.isEmpty()) {
+            body.put("status", "no_match");
+        } else if (stored.isEmpty()) {
+            body.put("status", "not_extracted");
+            body.put("note", "run extract-rules for a specific API to store rules for this scan");
+        } else if (stored.size() < routes.size()) {
+            body.put("status", "partially_extracted");
+        } else {
+            body.put("status", "extracted");
+        }
+        body.put("rules", rules);
+        body.put("matchedRoutes", routes.stream().map(SpelunkService::route).toList());
+        body.put("extractions", extractions);
+        return new Result(body, rules.size());
+    }
+
+    Result extractRules(Path db, String url) throws IOException {
+        Loaded loaded;
+        synchronized (this) {
+            loaded = load(db);
+        }
+        List<Queries.Flow> matches = loaded.queries().getApiFlow(url);
+        if (matches.isEmpty()) {
+            throw new IOException("no route matched; run routes to list extracted APIs");
+        }
+        Queries.Flow flow = selectRuleFlow(matches, url);
+        Map<String, String> meta = store.meta(db);
+        if (!loaded.scanId().equals(meta.get("scan_id"))) {
+            throw new IOException("analysis changed before rule extraction; retry against the current scan");
+        }
+        String sourceRoot = meta.get("root");
+        if (sourceRoot == null || sourceRoot.isBlank()) {
+            throw new IOException("analysis root is missing; run scan with the source root first");
+        }
+        Path root = Path.of(sourceRoot);
+        if (!loaded.report().equals(Analysis.scan(root))) {
+            throw new IOException("source analysis changed; re-scan the source before extracting rules");
+        }
+        List<RuleSource.Snippet> source = RuleSource.collect(root, flow);
+        BusinessRules.Extraction result = BusinessRules.extract(ruleModel, json, flow.route(), source);
+        store.saveRules(db, loaded.scanId(), flow.route(), json.writeValueAsString(result));
+        return businessRules(db, flow.route().httpMethod() + " " + flow.route().path());
+    }
+
+    private static Queries.Flow selectRuleFlow(List<Queries.Flow> flows, String url) throws IOException {
+        if (flows.size() == 1) {
+            return flows.get(0);
+        }
+        String input = url.strip();
+        int separator = input.indexOf(' ');
+        if (separator > 0) {
+            String method = input.substring(0, separator);
+            String path = input.substring(separator + 1).stripLeading();
+            List<Queries.Flow> exact = flows.stream()
+                    .filter(flow -> method.equalsIgnoreCase(flow.route().httpMethod()) && path.equals(flow.route().path()))
+                    .toList();
+            if (exact.size() == 1) {
+                return exact.get(0);
+            }
+        }
+        throw new IOException("multiple routes matched; use an exact HTTP method and route path");
     }
 
     // ---------------------------------------------------------------- shaping

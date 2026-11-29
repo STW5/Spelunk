@@ -82,7 +82,7 @@ public class McpStdioServer {
                 .instructions("Spelunk answers questions about a statically analyzed legacy Java web app"
                         + " (Controller -> Service -> DAO/Mapper -> MyBatis SQL -> tables). Every result carries"
                         + " file:line evidence relative to the analyzed root, or a MyBatis statement ID."
-                        + " Business rules are unavailable until M3.")
+                        + " Stored business rules are extracted from source and await behavioral verification.")
                 .tools(toolSpecs(db, log))
                 .build();
         log.println("spelunk mcp: serving " + TOOL_NAMES + " over stdio from " + db);
@@ -102,8 +102,8 @@ public class McpStdioServer {
                 "table", "Table name, case-insensitive, optionally schema-qualified, e.g. ACCOUNT",
                 db, log, service::tableUsage));
         specs.add(spec(GET_BUSINESS_RULES, "Business rules",
-                "Business-rule specification and verification status for a URL. Not available before milestone M3;"
-                        + " returns status=unavailable and the matched routes.",
+                "Read stored business rules and source evidence for a URL. Returns not_extracted if no rules"
+                        + " are saved for the matching scan. This lookup does not invoke a model.",
                 "url", "URL path of the API",
                 db, log, service::businessRules));
         specs.add(spec(IMPACT_OF_CHANGE, "Impact of change",
