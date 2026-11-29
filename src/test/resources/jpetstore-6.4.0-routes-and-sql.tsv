@@ -1,0 +1,30 @@
+# JPetStore release jpetstore-6.4.0, hand-labeled from the archive source.
+# All explicit HTTP mappings and SQL reachable from each handler through Java calls.
+# SQL IDs omit their common org.mybatis.jpetstore.mapper. namespace prefix.
+# Global MVC advice, redirects, view rendering, and runtime frequency are outside this measurement.
+http_method	path	controller	method	sql_ids
+GET	/account	AccountController	signonForm	-
+GET	/account/	AccountController	signonForm	-
+POST	/account/signon	AccountController	signon	AccountMapper.getAccountByUsernameAndPassword ProductMapper.getProductListByCategory
+GET	/account/signoff	AccountController	signoff	-
+GET	/account/new	AccountController	newAccountForm	-
+POST	/account/new	AccountController	newAccount	AccountMapper.insertAccount AccountMapper.insertProfile AccountMapper.insertSignon
+GET	/account/edit	AccountController	editAccountForm	-
+POST	/account/edit	AccountController	editAccount	AccountMapper.updateAccount AccountMapper.updateProfile AccountMapper.updateSignon AccountMapper.getAccountByUsername ProductMapper.getProductListByCategory
+GET	/cart	CartController	viewCart	-
+GET	/cart/	CartController	viewCart	-
+GET	/cart/addItem	CartController	addItemToCart	ItemMapper.getInventoryQuantity ItemMapper.getItem
+GET	/cart/removeItem	CartController	removeItemFromCart	-
+POST	/cart/update	CartController	updateCartQuantities	-
+GET	/cart/checkout	CartController	checkOut	-
+GET	/catalog	CatalogController	viewMain	-
+GET	/catalog/	CatalogController	viewMain	-
+GET	/catalog/viewCategory	CatalogController	viewCategory	CategoryMapper.getCategory ProductMapper.getProductListByCategory
+GET	/catalog/viewProduct	CatalogController	viewProduct	ItemMapper.getItemListByProduct ProductMapper.getProduct
+GET	/catalog/viewItem	CatalogController	viewItem	ItemMapper.getItem
+GET	/catalog/searchProducts	CatalogController	searchProducts	ProductMapper.searchProductList
+GET	/order/list	OrderController	listOrders	OrderMapper.getOrdersByUsername
+GET	/order/new	OrderController	newOrderForm	-
+POST	/order/new	OrderController	newOrder	SequenceMapper.getSequence SequenceMapper.updateSequence ItemMapper.updateInventoryQuantity OrderMapper.insertOrder OrderMapper.insertOrderStatus LineItemMapper.insertLineItem
+GET	/order/view	OrderController	viewOrder	OrderMapper.getOrder LineItemMapper.getLineItemsByOrderId ItemMapper.getItem ItemMapper.getInventoryQuantity
+GET	/	RootController	redirectToHome	-
