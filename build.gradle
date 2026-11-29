@@ -1,14 +1,18 @@
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
+
 plugins {
     id 'java'
+    id 'org.springframework.boot' version '4.2.0'
 }
 
 group = 'spelunk'
-version = '0.1.0-SNAPSHOT'
+version = '0.2.0-SNAPSHOT'
 
 repositories {
     mavenCentral()
 }
 
+// Built on an installed JDK 21; bytecode and API surface are pinned to Java 17.
 java {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -21,16 +25,66 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 dependencies {
-    implementation 'com.github.javaparser:javaparser-symbol-solver-core:3.27.1'
+    implementation platform(SpringBootPlugin.BOM_COORDINATES)
 
-    testImplementation platform('org.junit:junit-bom:5.13.4')
+    // CLI + MCP runtime: Spring Boot core starter only (no web starter, no embedded HTTP server).
+    implementation 'org.springframework.boot:spring-boot-starter'
+    // F1 static analysis (Java sources). MyBatis XML uses the JDK parser only.
+    implementation 'com.github.javaparser:javaparser-symbol-solver-core:3.27.1'
+    // Local graph store (version managed by the Boot BOM).
+    implementation 'org.xerial:sqlite-jdbc'
+    // F5: official Java MCP SDK, stdio transport with the Jackson 3 JSON mapper.
+    implementation 'io.modelcontextprotocol.sdk:mcp:2.2.0'
+    // JSON output for the CLI (Jackson 3, version managed by the Boot BOM).
+    implementation 'tools.jackson.core:jackson-databind'
+
+    testImplementation enforcedPlatform('org.junit:junit-bom:5.13.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+springBoot {
+    mainClass = 'spelunk.SpelunkApplication'
+}
+
+tasks.named('bootJar') {
+    archiveFileName = 'spelunk.jar'
+}
+
+// The plain jar is not needed; the executable bootJar is the distributable.
+tasks.named('jar') {
+    enabled = false
+}
+
 tasks.named('test') {
     useJUnitPlatform()
+    // Integration tests drive the real executable jar: `java -jar build/libs/spelunk.jar ...`.
+    dependsOn 'bootJar'
+    inputs.file(tasks.named('bootJar').flatMap { it.archiveFile })
+    systemProperty 'spelunk.jar', tasks.named('bootJar').get().archiveFile.get().asFile.absolutePath
+    systemProperty 'spelunk.java', "${System.getProperty('java.home')}/bin/java"
     testLogging {
         events 'passed', 'skipped', 'failed'
+        exceptionFormat = 'full'
     }
+}
+
+// Reproducible demo: fetch the official public tag into a gitignored directory and scan it.
+def demoDir = layout.projectDirectory.dir('demo/jpetstore-6.4.0')
+
+tasks.register('fetchJpetstore', Exec) {
+    group = 'demo'
+    description = 'Shallow-clones mybatis/jpetstore-6 at tag jpetstore-6.4.0 into demo/ (gitignored).'
+    onlyIf { !demoDir.asFile.exists() }
+    commandLine 'git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1',
+            '--branch', 'jpetstore-6.4.0', 'https://github.com/mybatis/jpetstore-6.git', demoDir.asFile.absolutePath
+}
+
+tasks.register('demoScan', Exec) {
+    group = 'demo'
+    description = 'Scans the fetched JPetStore checkout into build/spelunk.db with the executable jar.'
+    dependsOn 'fetchJpetstore', 'bootJar'
+    def jar = tasks.named('bootJar').get().archiveFile.get().asFile.absolutePath
+    commandLine "${System.getProperty('java.home')}/bin/java", '-jar', jar,
+            'scan', demoDir.asFile.absolutePath, '--db', layout.buildDirectory.file('spelunk.db').get().asFile.absolutePath
 }
