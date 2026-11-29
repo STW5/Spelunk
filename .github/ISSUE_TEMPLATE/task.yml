@@ -1,6 +1,10 @@
 name: 구현 · 검증 작업
 description: 구현, 결함 수정, 검증 작업을 PRD와 연결합니다.
+title: "type(scope): "
 body:
+  - type: markdown
+    attributes:
+      value: "제목 예시 — feat(analyzer): API 호출 흐름 추출"
   - type: input
     id: requirement
     attributes:

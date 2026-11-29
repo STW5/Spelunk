@@ -2,8 +2,15 @@
 
 Closes #
 
+선행 PR이 있으면 링크를 적습니다.
+
 ## 변경 내용
 
+제목은 `type(scope): 목적` 형식을 씁니다.
+
+## 문서 영향
+
+<!-- 갱신: README.md, docs/architecture.md 또는 없음: 구체적인 사유 -->
 
 ## 검증
 

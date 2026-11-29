@@ -1,0 +1,53 @@
+name: PR conventions
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const errors = [];
+            const title = /^(feat|fix|docs|test|refactor|build|ci|chore|perf|style)\([a-z0-9][a-z0-9.-]*\)!?: \S/;
+            if (!title.test(pr.title)) {
+              errors.push('Use type(scope): purpose in the PR title.');
+            }
+
+            const branch = /^issue\/([1-9]\d*)-[a-z0-9]+(?:-[a-z0-9]+)*$/.exec(pr.head.ref);
+            const body = (pr.body || '').replace(/\r\n/g, '\n');
+            const linkedIssues = [...body.matchAll(/^(?:Closes|Fixes|Resolves) #([1-9]\d*)\s*$/gim)]
+              .map((match) => match[1]);
+            if (!branch || !linkedIssues.includes(branch[1])) {
+              errors.push('Use issue/<number>-<name> and link that issue with Closes #<number>.');
+            }
+
+            const docsSection = body.split(/^##\s+/m).find((section) => section.startsWith('문서 영향\n'));
+            const impact = /^(갱신|없음):[ \t]+(\S[^\n]*)$/m.exec(docsSection || '');
+            if (!impact) {
+              errors.push('Add a 문서 영향 section with 갱신: <path> or 없음: <reason>.');
+            } else if (impact[1] === '갱신') {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                ...context.repo,
+                pull_number: pr.number,
+              });
+              const updatedDocs = new Set(files.filter((file) => file.status !== 'removed'
+                && /^(?:[^/]+\.md|docs\/.+\.md)$/i.test(file.filename)).map((file) => file.filename));
+              const claimed = impact[2].split(',').map((path) => path.trim().replace(/^`|`$/g, ''));
+              for (const path of claimed) {
+                if (!updatedDocs.has(path)) {
+                  errors.push(`The documented path ${path} must be an updated Markdown file in this PR.`);
+                }
+              }
+            }
+
+            if (errors.length) {
+              core.setFailed(errors.join('\n'));
+            }

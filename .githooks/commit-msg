@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+subject=$(sed -n '1p' "$1")
+if printf '%s\n' "$subject" |
+    grep -Eq '^(feat|fix|docs|test|refactor|build|ci|chore|perf|style)\([a-z0-9][a-z0-9.-]*\)!?: [^[:space:]].*$'; then
+    exit 0
+fi
+
+printf '%s\n' 'Use type(scope): purpose, for example fix(analyzer): respect source boundaries.' >&2
+exit 1
