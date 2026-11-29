@@ -242,6 +242,26 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
 .rule dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 0; }
 .rule dt { color: var(--muted); font-size: 12px; }
 .rule dd { margin: 0; overflow-wrap: anywhere; }
+.rule-number { color: var(--muted); font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; }
+.rule-status { padding: 0 6px; border-radius: 4px; border: 1px solid var(--line-strong); background: #eef1f4; color: #44515c; font-size: 11.5px; font-weight: 600; }
+.rule-status[data-status="verified"] { background: var(--accent-soft); color: var(--accent-strong); border-color: #a8dcd5; }
+.rule-status[data-status="mismatched"] { background: var(--danger-soft); color: var(--danger); border-color: #f4c6c1; }
+.rule[data-status="mismatched"] { box-shadow: inset 3px 0 0 var(--danger); }
+.rule-tally .stat[data-status="mismatched"] strong { color: var(--danger); }
+.rule-checks { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+.rule-check { border: 1px solid var(--line); border-radius: 4px; min-width: 0; }
+.rule-check[data-matched="false"] { border-color: #f4c6c1; }
+.rule-check-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 5px 10px; background: var(--surface-2); border-bottom: 1px solid var(--line); border-radius: 4px 4px 0 0; }
+.rule-check-head > * { min-width: 0; overflow-wrap: anywhere; }
+.rule-check-result { font-size: 11.5px; font-weight: 600; color: var(--accent-strong); }
+.rule-check[data-matched="false"] .rule-check-result { color: var(--danger); }
+.rule-check > .loc { margin: 0; padding: 6px 10px; }
+.rule-check-grid { font-size: 12.5px; }
+.rule-check-grid th, .rule-check-grid td { padding: 4px 10px; }
+.rule-check-grid td.wrap { min-width: 8ch; }
+.rule-check-grid tr[data-diff="true"] td { background: var(--danger-soft); }
+.rule-check-grid tr[data-diff="true"] td:first-child { color: var(--danger); font-weight: 600; }
+.rule-check-grid td.missing { color: var(--muted); font-style: italic; }
 .evidence { list-style: none; margin: 0; padding: 0; }
 .evidence li { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .evidence .kind { color: var(--muted); }

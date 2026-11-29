@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -124,6 +125,88 @@ class BusinessRulesTest {
         assertTrue(assertThrows(IOException.class, () -> service.extractRules(db, ROUTE)).getMessage()
                 .contains("re-scan"));
         assertEquals(0, model.calls);
+    }
+
+    @Test
+    void comparesMappedFieldsAndKeepsUnmappedRulesExtracted() throws IOException {
+        model.answer = prompt -> {
+            JsonNode finding = JSON.readTree(valid(prompt)).path("rules").get(0);
+            return JSON.writeValueAsString(Map.of("rules", List.of(finding, finding, finding)));
+        };
+        JsonNode extraction = json(service.extractRules(db, ROUTE)).path("extractions").get(0);
+        Path mapping = mapping(extraction, List.of(
+                check(1, "valid", Map.of("orders", 1)),
+                check(2, "valid", Map.of("orders", 1)),
+                check(2, "missing", Map.of("orders", 1, "total", new BigDecimal("12345678901234567.01")))));
+        Path observations = observations(extraction.path("sourceDigest").asString(), List.of(
+                Map.of("id", "valid", "observed", Map.of("orders", 1, "other", "not part of the expectation")),
+                Map.of("id", "missing", "observed",
+                        Map.of("orders", 0, "total", new BigDecimal("12345678901234567.02")))));
+
+        JsonNode result = json(service.verifyRules(db, ROUTE, mapping, observations));
+        JsonNode rules = result.path("rules");
+        assertEquals("verified", rules.get(0).path("status").asString());
+        assertEquals("mismatched", rules.get(1).path("status").asString());
+        assertEquals("extracted", rules.get(2).path("status").asString());
+        assertEquals(3, rules.get(2).path("ruleNumber").asInt());
+        assertFalse(rules.get(2).has("verification"));
+        assertEquals(2, rules.get(1).path("verification").size());
+        JsonNode mismatch = rules.get(1).path("verification").get(1);
+        assertEquals("suite", mismatch.path("suite").asString());
+        assertEquals("missing", mismatch.path("caseId").asString());
+        assertEquals(1, mismatch.path("expected").path("orders").asInt());
+        assertEquals(0, mismatch.path("observed").path("orders").asInt());
+        assertFalse(mismatch.path("matched").asBoolean());
+        assertTrue(mismatch.path("differences").toString().contains("total"));
+        assertFalse(rules.get(0).path("verification").get(0).path("observed").has("other"));
+        assertEquals(result, json(new SpelunkService(new Store(), model, JSON).businessRules(db, ROUTE)));
+        assertEquals(1, model.calls);
+    }
+
+    @Test
+    void rejectsMissingObservationsAndStaleMappingsWithoutChangingCurrentRules() throws IOException {
+        JsonNode baseline = json(service.extractRules(db, ROUTE));
+        JsonNode extraction = baseline.path("extractions").get(0);
+        List<Map<String, Object>> cases = List.of(Map.of("id", "valid", "observed", Map.of("orders", 1)));
+        Path observations = observations(extraction.path("sourceDigest").asString(), cases);
+        Path incomplete = mapping(extraction, List.of(check(1, "valid", Map.of("view", "success"))));
+
+        assertTrue(assertThrows(IOException.class, () -> service.verifyRules(db, ROUTE, incomplete, observations))
+                .getMessage().contains("did not observe field view"));
+        assertEquals(baseline, json(service.businessRules(db, ROUTE)));
+
+        Path complete = mapping(extraction, List.of(check(1, "valid", Map.of("orders", 1))));
+        Path wrongDigest = observations("different source", cases);
+        assertTrue(assertThrows(IOException.class, () -> service.verifyRules(db, ROUTE, complete, wrongDigest))
+                .getMessage().contains("different source digest"));
+        assertEquals(baseline, json(service.businessRules(db, ROUTE)));
+        assertEquals("verified", json(service.verifyRules(db, ROUTE, complete, observations))
+                .path("rules").get(0).path("status").asString());
+        JsonNode fresh = json(service.extractRules(db, ROUTE));
+        assertEquals(extraction.path("sourceDigest"), fresh.path("extractions").get(0).path("sourceDigest"));
+        assertEquals("extracted", fresh.path("rules").get(0).path("status").asString());
+        assertTrue(assertThrows(IOException.class, () -> service.verifyRules(db, ROUTE, complete, observations))
+                .getMessage().contains("does not match the current extraction"));
+        assertEquals(fresh, json(service.businessRules(db, ROUTE)));
+    }
+
+    private Path mapping(JsonNode extraction, List<Map<String, Object>> checks) throws IOException {
+        Path path = Files.createTempFile(directory, "mapping", ".json");
+        return Files.writeString(path, JSON.writeValueAsString(Map.of(
+                "sourceDigest", extraction.path("sourceDigest"),
+                "extractedAt", extraction.path("extractedAt"),
+                "suite", "suite",
+                "checks", checks)));
+    }
+
+    private Path observations(String sourceDigest, List<Map<String, Object>> cases) throws IOException {
+        Path path = Files.createTempFile(directory, "observations", ".json");
+        return Files.writeString(path,
+                JSON.writeValueAsString(Map.of("suite", "suite", "sourceDigest", sourceDigest, "cases", cases)));
+    }
+
+    private static Map<String, Object> check(int ruleNumber, String caseId, Map<String, Object> expected) {
+        return Map.of("ruleNumber", ruleNumber, "caseId", caseId, "expected", expected);
     }
 
     private static JsonNode json(SpelunkService.Result result) {
