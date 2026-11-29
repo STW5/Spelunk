@@ -45,7 +45,7 @@ public final class AppFixture {
     }
 
     /** Runs the application to completion, capturing stdout and stderr separately. */
-    private static Run run(Path workDir, Map<String, String> env, String... args) throws IOException, InterruptedException {
+    public static Run run(Path workDir, Map<String, String> env, String... args) throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command(args)).directory(workDir.toFile());
         pb.environment().putAll(env);
         Path out = Files.createTempFile(workDir, "out", ".txt");

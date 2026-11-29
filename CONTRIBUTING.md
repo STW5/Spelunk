@@ -36,7 +36,7 @@ Tested: 분석 루트 경계 회귀 테스트와 JPetStore 검증
 ## Java와 Spring Boot
 
 - Gradle에서 Java 17을 최소 실행 버전으로 유지합니다.
-- CLI와 MCP 애플리케이션에서 Spring Boot로 설정, 컴포넌트 연결, 실행 수명주기를 관리합니다. MCP stdio는 공식 Java MCP SDK를 사용하고 표준 출력에는 프로토콜 메시지를 보냅니다.
+- Spring Boot로 웹·CLI·MCP의 설정, 컴포넌트 연결, 실행 수명주기를 관리합니다. 웹 입력과 HTTP 응답은 Spring MVC 경계에서 다룹니다. MCP stdio는 공식 Java MCP SDK를 사용하고 표준 출력에는 프로토콜 메시지를 보냅니다.
 - Java 호출 분석, MyBatis 분석, 조회 모델은 순수 Java로 구성합니다. 정적 분석은 JUnit 테스트와 공개 데모 데이터로 검증하고, 저장소와 MCP는 애플리케이션 통합 테스트에서 확인합니다.
 
 공개 JPetStore 소스 또는 합성 픽스처를 이슈, PR, 테스트 로그에 사용합니다. 사내 코드와 스키마, 계정 정보는 사내 승인 절차에 따릅니다.
