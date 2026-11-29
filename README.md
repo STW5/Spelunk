@@ -21,6 +21,19 @@ java -jar build/libs/spelunk.jar table ORDERSTATUS --db build/spelunk.db
 java -jar build/libs/spelunk.jar impact 'org.mybatis.jpetstore.mapper.OrderMapper.insertOrder' --db build/spelunk.db
 ```
 
+## 비즈니스 규칙 추출
+
+Claude Code CLI를 설치하고 로그인한 환경에서 공개 데모를 스캔한 뒤, HTTP 메서드와 경로로 API 하나를 지정합니다.
+
+```sh
+java -jar build/libs/spelunk.jar extract-rules 'POST /order/new' --db build/spelunk.db
+java -jar build/libs/spelunk.jar rules 'POST /order/new' --db build/spelunk.db
+```
+
+`extract-rules`는 해당 API에서 정적으로 도달할 수 있는 Java 메서드와 MyBatis SQL을 Claude에 전송합니다. 회사 코드 등 공개되지 않은 소스는 외부 LLM 전송이 승인된 범위에서만 사용합니다. 입력, 출력, 분기, 상태 전이, 예외에 대해 제출한 근거 범위 안의 파일·줄 번호를 확인한 뒤 결과를 SQLite에 저장합니다. Java 근거는 `source`로 표시하고, 재구성된 SQL 근거는 `rendered_sql`로 표시해 매퍼 선언 위치를 가리킵니다.
+
+저장된 규칙의 상태는 `extracted`입니다. 규칙 해석은 M4의 특성화 테스트에서 검증합니다. `rules`와 MCP 조회는 저장소에서만 읽습니다. `not_extracted`는 매칭된 API에 저장된 추출 결과가 없음을 뜻하며, 재스캔하면 해당 DB의 기존 규칙이 초기화됩니다.
+
 ## Claude Code에서 조회
 
 ```sh
@@ -32,7 +45,7 @@ claude mcp add --transport stdio spelunk -- java -jar "$PWD/build/libs/spelunk.j
 | `get_api_flow` | URL의 호출과 SQL, 파일·라인 근거 조회 |
 | `find_table_usage` | 테이블을 읽거나 쓰는 API 조회 |
 | `impact_of_change` | 메서드나 SQL ID를 사용하는 API 조회 |
-| `get_business_rules` | 규칙 상태 조회. 규칙 추출은 M3 범위입니다. |
+| `get_business_rules` | 저장된 규칙, 추출 상태와 파일·줄 근거 조회 |
 
 MCP는 도구 구현에 전달된 호출과 결과 수를 로컬 SQLite에 집계합니다. 호출 전에 SDK가 거부한 입력은 집계 대상에서 제외합니다. 호출자에는 `SPELUNK_USER` 환경변수 또는 실행 계정 이름이 표시되며, MCP 클라이언트 이름과 버전은 클라이언트가 제공하는 값입니다. `java -jar build/libs/spelunk.jar usage --db build/spelunk.db`에서 확인할 수 있습니다.
 

@@ -93,8 +93,7 @@ class CliIntegrationTest {
         assertEquals("POST", byMethod.get("routes").get(0).get("httpMethod").asString());
 
         JsonNode rules = ok(AppFixture.run(work, "rules", "/pets", "--db", db.toString()));
-        assertEquals("unavailable", rules.get("status").asString());
-        assertEquals("M3", rules.get("availableFrom").asString());
+        assertEquals("not_extracted", rules.get("status").asString());
         assertEquals(0, rules.get("rules").size());
     }
 

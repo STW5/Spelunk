@@ -116,7 +116,61 @@ public final class JavaFlow {
 
     public static void scan(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls,
                             List<String> diagnostics) throws IOException {
-        new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics).run();
+        new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics).run(null);
+    }
+
+    /** Extracts the graph and requested evidence from the same parsed Java text. */
+    static Map<String, MethodSource> scanWithSources(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls,
+                                                     List<String> diagnostics, Set<String> methods) throws IOException {
+        Scanner scanner = new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics);
+        Map<String, String> texts = new HashMap<>();
+        scanner.run(texts);
+        return scanner.methodSources(methods, texts);
+    }
+
+    /**
+     * Source range of a method declaration, from its first annotation/modifier through its closing
+     * token. Lines are physical (1-based); columns are 1-based character offsets, end inclusive.
+     * {@code text} is exactly that range, so a neighbor declared on the same line is excluded.
+     */
+    record MethodSource(String id, String file, int line, int column, int lastLine, int lastColumn,
+                        boolean hasBody, String text) {}
+
+    /**
+     * Looks up the requested method IDs (as {@link #scan} writes them) among the same source files
+     * that {@link #scan} discovers. IDs not declared in those files are absent from the result;
+     * files reached through a symbolic link or resolving outside {@code root} are never read.
+     */
+    static Map<String, MethodSource> methodSources(Path root, Set<String> ids, List<String> diagnostics)
+            throws IOException {
+        return new Scanner(root.toAbsolutePath().normalize(), new ArrayList<>(), new ArrayList<>(), diagnostics)
+                .methodSources(ids);
+    }
+
+    /** Text from (line, column) through (lastLine, lastColumn) inclusive; 1-based, JavaParser line ends. */
+    static String slice(String text, int line, int column, int lastLine, int lastColumn) {
+        List<Integer> starts = new ArrayList<>();
+        starts.add(0);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\r') {
+                if (i + 1 < text.length() && text.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                starts.add(i + 1);
+            } else if (c == '\n') {
+                starts.add(i + 1);
+            }
+        }
+        if (line < 1 || lastLine < line || lastLine > starts.size() || column < 1 || lastColumn < 1) {
+            return null;
+        }
+        int from = starts.get(line - 1) + column - 1;
+        int to = starts.get(lastLine - 1) + lastColumn;
+        if (from > to || to > text.length()) {
+            return null;
+        }
+        return text.substring(from, to);
     }
 
     // ------------------------------------------------------------------------------------------
@@ -233,39 +287,14 @@ public final class JavaFlow {
             this.diagnostics = diagnostics;
         }
 
-        void run() throws IOException {
-            List<Path> files = javaFiles();
-            ParserConfiguration config = new ParserConfiguration()
-                    .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17)
-                    .setCharacterEncoding(StandardCharsets.UTF_8);
-            JavaParser parser = new JavaParser(config);
-            Map<String, CompilationUnit> units = new LinkedHashMap<>();
-            for (Path file : files) {
-                String rel = rel(file);
-                ParseResult<CompilationUnit> result = parser.parse(file);
-                if (!result.isSuccessful() || result.getResult().isEmpty()) {
-                    Problem p = result.getProblems().isEmpty() ? null : result.getProblems().get(0);
-                    int line = p == null ? 1 : p.getLocation().flatMap(r -> r.getBegin().getRange())
-                            .map(r -> r.begin.line).orElse(1);
-                    String msg = p == null ? "unknown parse error" : p.getMessage().lines().findFirst().orElse("");
-                    diag("PARSE_ERROR", rel, line, msg);
-                    continue;
-                }
-                CompilationUnit cu = result.getResult().get();
-                units.put(rel, cu);
-            }
-
-            units.forEach(this::indexTypes);
+        void run(Map<String, String> texts) throws IOException {
+            Map<String, CompilationUnit> units = load(texts);
             MemoryTypeSolver sourceTypes = new MemoryTypeSolver();
             CombinedTypeSolver solver = new CombinedTypeSolver(new ReflectionTypeSolver(true), sourceTypes);
             JavaSymbolSolver symbolSolver = new JavaSymbolSolver(solver);
             units.values().forEach(symbolSolver::inject);
             JavaParserFacade facade = JavaParserFacade.get(solver);
             types.values().forEach(type -> sourceTypes.addDeclaration(type.fqn, facade.getTypeDeclaration(type.decl)));
-
-            for (TypeInfo t : types.values()) {
-                indexMembers(t);
-            }
             markComponents();
 
             for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
@@ -286,6 +315,100 @@ public final class JavaFlow {
                     }
                 }
             }
+        }
+
+        /**
+         * Parses every discovered file, then indexes types and members. With {@code texts} non-null the
+         * files are decoded here (lenient UTF-8, BOM dropped), parsed from that exact text with one column
+         * per character, and the text is recorded per relative path so that node ranges slice it exactly.
+         */
+        private Map<String, CompilationUnit> load(Map<String, String> texts) throws IOException {
+            List<Path> files = javaFiles();
+            ParserConfiguration config = new ParserConfiguration()
+                    .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17)
+                    .setCharacterEncoding(StandardCharsets.UTF_8);
+            if (texts != null) {
+                config.setTabSize(1);
+            }
+            JavaParser parser = new JavaParser(config);
+            Path realRoot = texts == null ? null : root.toRealPath();
+            Map<String, CompilationUnit> units = new LinkedHashMap<>();
+            for (Path file : files) {
+                String rel = rel(file);
+                ParseResult<CompilationUnit> result;
+                String text = null;
+                if (texts == null) {
+                    result = parser.parse(file);
+                } else {
+                    if (Files.isSymbolicLink(file) || !file.toRealPath().startsWith(realRoot)) {
+                        continue;
+                    }
+                    text = decode(Files.readAllBytes(file));
+                    result = parser.parse(text);
+                }
+                if (!result.isSuccessful() || result.getResult().isEmpty()) {
+                    Problem p = result.getProblems().isEmpty() ? null : result.getProblems().get(0);
+                    int line = p == null ? 1 : p.getLocation().flatMap(r -> r.getBegin().getRange())
+                            .map(r -> r.begin.line).orElse(1);
+                    String msg = p == null ? "unknown parse error" : p.getMessage().lines().findFirst().orElse("");
+                    diag("PARSE_ERROR", rel, line, msg);
+                    continue;
+                }
+                CompilationUnit cu = result.getResult().get();
+                units.put(rel, cu);
+                if (texts != null) {
+                    texts.put(rel, text);
+                }
+            }
+            units.forEach(this::indexTypes);
+            for (TypeInfo t : types.values()) {
+                indexMembers(t);
+            }
+            return units;
+        }
+
+        private static String decode(byte[] bytes) {
+            String text;
+            try {
+                text = StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+                        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE)
+                        .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            } catch (java.nio.charset.CharacterCodingException e) {
+                throw new IllegalStateException(e); // unreachable with REPLACE
+            }
+            return text.startsWith("﻿") ? text.substring(1) : text;
+        }
+
+        /** Exact source of each requested method that is declared in a discovered source file. */
+        Map<String, MethodSource> methodSources(Set<String> ids) throws IOException {
+            Map<String, String> texts = new HashMap<>();
+            load(texts);
+            return methodSources(ids, texts);
+        }
+
+        private Map<String, MethodSource> methodSources(Set<String> ids, Map<String, String> texts) {
+            Map<String, MethodSource> out = new LinkedHashMap<>();
+            for (String id : ids) {
+                MethodInfo m = methodsById.get(id);
+                if (m == null) {
+                    continue;
+                }
+                MethodDeclaration md = m.decl;
+                String text = texts.get(m.owner.file);
+                if (text == null || md.getBegin().isEmpty() || md.getEnd().isEmpty()) {
+                    continue;
+                }
+                var b = md.getBegin().get();
+                var e = md.getEnd().get();
+                String slice = slice(text, b.line, b.column, e.line, e.column);
+                if (slice == null) {
+                    continue;
+                }
+                out.put(id, new MethodSource(id, m.owner.file, b.line, b.column, e.line, e.column,
+                        md.getBody().isPresent(), slice));
+            }
+            return out;
         }
 
         // ---------------------------------------------------------------- discovery & indexing

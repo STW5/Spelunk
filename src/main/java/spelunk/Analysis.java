@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class Analysis {
     private Analysis() {}
@@ -32,7 +34,17 @@ public final class Analysis {
         }
     }
 
+    record RuleSnapshot(Report report, Map<String, JavaFlow.MethodSource> methodSources) {}
+
     public static Report scan(Path root) throws IOException {
+        return scan(root, null).report();
+    }
+
+    static RuleSnapshot scanWithSources(Path root, Set<String> methods) throws IOException {
+        return scan(root, Set.copyOf(methods));
+    }
+
+    private static RuleSnapshot scan(Path root, Set<String> methods) throws IOException {
         Path sourceRoot = root.toAbsolutePath().normalize();
         if (!Files.isDirectory(sourceRoot)) {
             throw new IOException("Source root is not a directory: " + sourceRoot);
@@ -42,8 +54,13 @@ public final class Analysis {
         List<Call> calls = new ArrayList<>();
         List<Sql> sql = new ArrayList<>();
         List<String> diagnostics = new ArrayList<>();
-        JavaFlow.scan(sourceRoot, routes, calls, diagnostics);
+        Map<String, JavaFlow.MethodSource> methodSources = Map.of();
+        if (methods == null) {
+            JavaFlow.scan(sourceRoot, routes, calls, diagnostics);
+        } else {
+            methodSources = JavaFlow.scanWithSources(sourceRoot, routes, calls, diagnostics, methods);
+        }
         MyBatisScan.scan(sourceRoot, sql, diagnostics);
-        return new Report(routes, calls, sql, diagnostics);
+        return new RuleSnapshot(new Report(routes, calls, sql, diagnostics), methodSources);
     }
 }

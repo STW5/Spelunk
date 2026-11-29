@@ -23,7 +23,8 @@ import tools.jackson.databind.json.JsonMapper;
  * spelunk flow &lt;url&gt;        [--db ...] [--tree] get_api_flow
  * spelunk table &lt;name&gt;      [--db ...]          find_table_usage
  * spelunk impact &lt;method&gt;   [--db ...]          impact_of_change
- * spelunk rules &lt;url&gt;       [--db ...]          get_business_rules (unavailable until M3)
+ * spelunk extract-rules &lt;url&gt; [--db ...]          extract and save rules for one route with Claude
+ * spelunk rules &lt;url&gt;       [--db ...]          get_business_rules (stored rules)
  * spelunk diagnostics         [--db ...]          analyzer and query diagnostics
  * spelunk usage               [--db ...]          MCP usage log summary
  * spelunk mcp                 [--db ...]          MCP server on stdio
@@ -41,7 +42,8 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
             "  flow <url> [--tree]  API call flow, SQL and tables (get_api_flow)",
             "  table <name>         routes that read/write a table (find_table_usage)",
             "  impact <method>      routes affected by a method or SQL ID change (impact_of_change)",
-            "  rules <url>          business rules (get_business_rules; unavailable until M3)",
+            "  extract-rules <url>  send reachable source evidence to Claude and store the rules for one API",
+            "  rules <url>          stored business rules (get_business_rules)",
             "  diagnostics          analyzer and query diagnostics",
             "  usage                MCP usage summary (who/tool/count; arguments are never stored)",
             "  mcp                  run the MCP server on stdio",
@@ -121,6 +123,8 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
                     return emit(out, service.impact(db, one(rest, "method")));
                 case "rules":
                     return emit(out, service.businessRules(db, one(rest, "url")));
+                case "extract-rules":
+                    return emit(out, service.extractRules(db, one(rest, "url")));
                 case "diagnostics":
                     none(rest);
                     return emit(out, service.diagnostics(db));
