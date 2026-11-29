@@ -1,0 +1,24 @@
+name: 구현 · 검증 작업
+description: 구현, 결함 수정, 검증 작업을 PRD와 연결합니다.
+body:
+  - type: input
+    id: requirement
+    attributes:
+      label: PRD 요구사항 또는 마일스톤
+      placeholder: "예: M1 / F1 MyBatis 구조 추출"
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 작업 범위
+      description: 작업의 목적, 변경 대상, 선행 이슈를 적습니다.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 완료 기준과 검증 방법
+      description: 확인할 동작과 재현 가능한 테스트나 명령을 적습니다.
+    validations:
+      required: true
