@@ -9,6 +9,7 @@ import java.util.Map;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.ExitCodeGenerator;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnNotWebApplication;
 import org.springframework.stereotype.Component;
 import spelunk.application.SpelunkService;
 import spelunk.mcp.McpStdioServer;
@@ -32,12 +33,14 @@ import tools.jackson.databind.json.JsonMapper;
  * </pre>
  */
 @Component
+@ConditionalOnNotWebApplication
 public class Cli implements ApplicationRunner, ExitCodeGenerator {
 
     static final String DEFAULT_DB = "spelunk.db";
 
     static final String USAGE = String.join("\n",
             "usage: spelunk <command> [args] [--db <file>]",
+            "  web [Spring options] start the HTTP dashboard",
             "  scan <root>          analyze a Java/MyBatis source tree and persist the graph",
             "  routes               stored scan summary and extracted routes",
             "  flow <url> [--tree]  API call flow, SQL and tables (get_api_flow)",

@@ -1,10 +1,10 @@
 # Spelunk
 
-Spring MVC와 MyBatis 기반 Java 웹앱의 API 호출 흐름과 테이블 접근을 소스에서 추출합니다. 분석 결과에는 파일 경로와 라인 번호, 해결하지 못한 호출이나 동적 SQL의 진단이 포함됩니다.
+팀 서버에 배포하는 레거시 Java 분석 웹 앱입니다. Spring MVC와 MyBatis 기반 Java 웹앱의 API 호출 흐름과 테이블 접근을 소스에서 추출하고 브라우저에서 조회합니다. 분석 결과에는 파일 경로와 라인 번호, 해결하지 못한 호출이나 동적 SQL의 진단이 포함됩니다.
 
 분석 대상은 선택한 루트의 소스입니다. 심볼릭 링크, 숨김 폴더, 빌드 결과 및 `src/test`는 제외합니다. 분석이 지원하는 SQL 범위를 벗어난 경우 진단을 남깁니다.
 
-## 빌드와 데모
+## 브라우저에서 시작
 
 JDK 17 이상이 필요합니다. Spring Boot 4.2.0 애플리케이션은 Gradle Wrapper로 빌드합니다.
 
@@ -13,7 +13,17 @@ JDK 17 이상이 필요합니다. Spring Boot 4.2.0 애플리케이션은 Gradle
 ./gradlew demoScan
 ```
 
-`demoScan`은 공개 MyBatis JPetStore 6.4.0을 받아 분석 결과를 `build/spelunk.db`에 저장합니다. 다른 Java 저장소를 분석할 때는 `scan <소스 루트> --db <SQLite 파일>`을 사용합니다.
+`demoScan`은 공개 MyBatis JPetStore 6.4.0을 받아 분석 결과를 `build/spelunk.db`에 저장합니다. 웹 서버를 시작하고 브라우저에서 [로컬 대시보드](http://127.0.0.1:8080)를 엽니다.
+
+```sh
+java -jar build/libs/spelunk.jar web --spelunk.web.database=build/spelunk.db
+```
+
+API를 선택하면 호출 흐름, 연결된 SQL, 읽고 쓰는 테이블과 저장된 규칙의 파일·줄 근거를 볼 수 있습니다. 테이블 이름, Java 메서드 또는 MyBatis SQL ID를 검색해 영향 범위를 확인할 수 있습니다. 팀 서버 운영과 설정은 [웹 배포 문서](docs/deployment.md)에 정리했습니다.
+
+## 운영 CLI
+
+다른 Java 저장소를 분석할 때는 `scan <소스 루트> --db <SQLite 파일>`을 사용합니다.
 
 ```sh
 java -jar build/libs/spelunk.jar flow 'POST /order/new' --tree --db build/spelunk.db
@@ -32,9 +42,9 @@ java -jar build/libs/spelunk.jar rules 'POST /order/new' --db build/spelunk.db
 
 `extract-rules`는 해당 API에서 정적으로 도달할 수 있는 Java 메서드와 MyBatis SQL을 Claude에 전송합니다. 회사 코드 등 공개되지 않은 소스는 외부 LLM 전송이 승인된 범위에서만 사용합니다. 입력, 출력, 분기, 상태 전이, 예외에 대해 제출한 근거 범위 안의 파일·줄 번호를 확인한 뒤 결과를 SQLite에 저장합니다. Java 근거는 `source`로 표시하고, 재구성된 SQL 근거는 `rendered_sql`로 표시해 매퍼 선언 위치를 가리킵니다.
 
-저장된 규칙의 상태는 `extracted`입니다. 규칙 해석은 M4의 특성화 테스트에서 검증합니다. `rules`와 MCP 조회는 저장소에서만 읽습니다. `not_extracted`는 매칭된 API에 저장된 추출 결과가 없음을 뜻하며, 재스캔하면 해당 DB의 기존 규칙이 초기화됩니다.
+저장된 규칙의 상태는 `extracted`입니다. 규칙 해석은 M4의 특성화 테스트에서 검증합니다. 웹, `rules`, MCP 조회는 저장소에서만 읽습니다. `not_extracted`는 매칭된 API에 저장된 추출 결과가 없음을 뜻하며, 재스캔하면 해당 DB의 기존 규칙이 초기화됩니다.
 
-## Claude Code에서 조회
+## MCP로 조회
 
 ```sh
 claude mcp add --transport stdio spelunk -- java -jar "$PWD/build/libs/spelunk.jar" mcp --db "$PWD/build/spelunk.db"

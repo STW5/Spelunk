@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spelunk · API 근거 탐색</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#detail">본문으로 건너뛰기</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-name">Spelunk</span>
+      <span class="brand-sub">레거시 Java API 근거 탐색</span>
+    </div>
+    <p id="snapshot-status" class="snapshot" role="status" aria-live="polite">분석 결과 확인 중…</p>
+  </header>
+
+  <main class="layout">
+    <aside class="routes" aria-labelledby="routes-title">
+      <div class="routes-head">
+        <h2 id="routes-title">API 라우트</h2>
+        <span id="route-count" class="count" aria-live="polite"></span>
+      </div>
+      <label class="search">
+        <span class="visually-hidden">라우트 검색</span>
+        <input id="route-search" type="search" placeholder="경로, 메서드, 핸들러 검색 ( / )"
+               autocomplete="off" spellcheck="false" aria-controls="route-list" aria-describedby="route-count">
+      </label>
+      <div id="routes-state" class="state" role="status" aria-live="polite"></div>
+      <ul id="route-list" class="route-list" aria-label="API 라우트 목록"></ul>
+    </aside>
+
+    <section id="detail" class="detail" tabindex="-1" aria-labelledby="detail-path">
+      <header class="detail-head" id="detail-head" hidden>
+        <div class="detail-title">
+          <span id="detail-method" class="method"></span>
+          <h1 id="detail-path" class="mono"></h1>
+        </div>
+        <dl class="detail-meta">
+          <div><dt>핸들러</dt><dd id="detail-handler" class="mono"></dd></div>
+          <div><dt>선언 위치</dt><dd id="detail-at" class="mono"></dd></div>
+        </dl>
+        <p id="detail-variants" class="variants" hidden></p>
+      </header>
+
+      <div id="detail-empty" class="state empty">왼쪽 목록에서 API를 선택하세요.</div>
+
+      <div class="tabs" role="tablist" aria-label="근거 보기">
+        <button role="tab" id="tab-flow" aria-controls="panel-flow" aria-selected="true" data-tab="flow">호출 흐름 <span class="tab-count" id="count-flow"></span></button>
+        <button role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false" tabindex="-1" data-tab="sql">SQL·테이블 <span class="tab-count" id="count-sql"></span></button>
+        <button role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1" data-tab="rules">비즈니스 규칙 <span class="tab-count" id="count-rules"></span></button>
+        <button role="tab" id="tab-lookup" aria-controls="panel-lookup" aria-selected="false" tabindex="-1" data-tab="lookup">조회</button>
+      </div>
+
+      <div id="panel-flow" class="panel" role="tabpanel" aria-labelledby="tab-flow" tabindex="0">
+        <div class="state" data-state="flow" role="status" aria-live="polite"></div>
+        <div class="panel-body" data-body="flow"></div>
+      </div>
+
+      <div id="panel-sql" class="panel" role="tabpanel" aria-labelledby="tab-sql" tabindex="0" hidden>
+        <div class="state" data-state="sql" role="status" aria-live="polite"></div>
+        <div class="panel-body" data-body="sql"></div>
+      </div>
+
+      <div id="panel-rules" class="panel" role="tabpanel" aria-labelledby="tab-rules" tabindex="0" hidden>
+        <div class="state" data-state="rules" role="status" aria-live="polite"></div>
+        <div class="panel-body" data-body="rules"></div>
+      </div>
+
+      <div id="panel-lookup" class="panel" role="tabpanel" aria-labelledby="tab-lookup" tabindex="0" hidden>
+        <div class="lookup-forms">
+          <form id="table-form" class="lookup-form">
+            <label for="table-name">테이블 사용처</label>
+            <div class="field">
+              <input id="table-name" name="name" class="mono" placeholder="예: ACCOUNT" autocomplete="off" spellcheck="false" required>
+              <button type="submit" class="btn">조회</button>
+            </div>
+          </form>
+          <form id="impact-form" class="lookup-form">
+            <label for="impact-target">변경 영향 범위</label>
+            <div class="field">
+              <input id="impact-target" name="target" class="mono" placeholder="메서드 ID 또는 SQL ID" autocomplete="off" spellcheck="false" required>
+              <button type="submit" class="btn">조회</button>
+            </div>
+          </form>
+        </div>
+        <div class="state" data-state="lookup" role="status" aria-live="polite"></div>
+        <div class="panel-body" data-body="lookup"></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

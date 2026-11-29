@@ -27,8 +27,9 @@ tasks.withType(JavaCompile).configureEach {
 dependencies {
     implementation platform(SpringBootPlugin.BOM_COORDINATES)
 
-    // CLI + MCP runtime: Spring Boot core starter only (no web starter, no embedded HTTP server).
+    // CLI + MCP run non-web; only `spelunk web` starts the Servlet context and embedded Tomcat.
     implementation 'org.springframework.boot:spring-boot-starter'
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     // F1 static analysis (Java sources). MyBatis XML uses the JDK parser only.
     implementation 'com.github.javaparser:javaparser-symbol-solver-core:3.27.1'
     // Local graph store (version managed by the Boot BOM).
