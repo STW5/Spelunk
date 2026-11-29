@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -188,7 +189,13 @@ public class SpelunkService {
         List<Object> extractions = new ArrayList<>();
         for (var entry : stored.entrySet()) {
             Map<String, Object> sourceRoute = route(entry.getKey());
-            BusinessRules.Extraction data = json.readValue(entry.getValue(), BusinessRules.Extraction.class);
+            BusinessRules.Extraction data;
+            try {
+                data = json.readValue(entry.getValue(), BusinessRules.Extraction.class);
+            } catch (JacksonException e) {
+                Analysis.Route route = entry.getKey();
+                throw new IOException("invalid saved extraction for " + route.httpMethod() + " " + route.path(), e);
+            }
             Map<String, Object> extraction = new LinkedHashMap<>();
             extraction.put("route", sourceRoute);
             extraction.put("model", data.model());
@@ -244,10 +251,11 @@ public class SpelunkService {
             throw new IOException("analysis root is missing; run scan with the source root first");
         }
         Path root = Path.of(sourceRoot);
-        if (!loaded.report().equals(Analysis.scan(root))) {
+        Analysis.RuleSnapshot snapshot = Analysis.scanWithSources(root, RuleSource.methodIds(flow));
+        if (!loaded.report().equals(snapshot.report())) {
             throw new IOException("source analysis changed; re-scan the source before extracting rules");
         }
-        List<RuleSource.Snippet> source = RuleSource.collect(root, flow);
+        List<RuleSource.Snippet> source = RuleSource.collect(flow, snapshot.methodSources());
         BusinessRules.Extraction result = BusinessRules.extract(ruleModel, json, flow.route(), source);
         store.saveRules(db, loaded.scanId(), flow.route(), json.writeValueAsString(result));
         return businessRules(db, flow.route().httpMethod() + " " + flow.route().path());

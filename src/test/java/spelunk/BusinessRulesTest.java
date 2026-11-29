@@ -52,6 +52,7 @@ class BusinessRulesTest {
         assertTrue(finding.path("evidence").get(0).path("file").asString()
                 .endsWith("PetController.java"));
         assertTrue(finding.path("evidence").get(0).path("line").asInt() > 0);
+        assertEquals("source", finding.path("evidence").get(0).path("kind").asString());
         assertEquals("stub", extracted.path("extractions").get(0).path("model").asString());
         assertEquals(64, extracted.path("extractions").get(0).path("sourceDigest").asString().length());
         assertTrue(model.prompt.contains("findAll"));
@@ -61,6 +62,25 @@ class BusinessRulesTest {
         assertEquals(extracted, json(freshService.businessRules(db, ROUTE)));
         assertEquals("not_extracted", freshService.businessRules(db, "POST /pets/1/adopt").body().get("status"));
         assertEquals(1, model.calls);
+    }
+
+    @Test
+    void labelsRenderedSqlEvidenceAndUsesTheMapperStatementLocation() throws IOException {
+        model.answer = prompt -> {
+            for (JsonNode snippet : evidence(prompt)) {
+                if (snippet.path("kind").asString().equals("rendered_sql")) {
+                    return response(snippet.path("key").asString(), snippet.path("location").path("line").asInt());
+                }
+            }
+            throw new AssertionError("rendered SQL is absent from model evidence");
+        };
+
+        JsonNode citation = json(service.extractRules(db, ROUTE)).path("rules").get(0).path("evidence").get(0);
+        Analysis.Sql sql = new Store().load(db).sql().stream()
+                .filter(statement -> statement.id().endsWith(".findAll")).findFirst().orElseThrow();
+        assertEquals("rendered_sql", citation.path("kind").asString());
+        assertEquals(sql.location().file(), citation.path("file").asString());
+        assertEquals(sql.location().line(), citation.path("line").asInt());
     }
 
     @Test

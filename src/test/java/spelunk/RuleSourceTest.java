@@ -9,9 +9,12 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -171,9 +174,15 @@ class RuleSourceTest {
         assertFalse(t.containsKey(MAPPER + "#getOrder(int)"), "bodiless mapper declaration");
         assertFalse(snippets.stream().anyMatch(s -> s.location().file().contains("AuditService")));
 
-        // SQL from the analyzed report: SQL ID target, single line at its location, analyzed text.
+        // Java declarations are verbatim source.
+        snippets.stream().filter(s -> s.target().contains("#"))
+                .forEach(s -> assertEquals(RuleSource.TextKind.SOURCE, s.kind(), s.target()));
+
+        // SQL from the analyzed report: rendered text anchored at the statement's start tag.
         Analysis.Sql sql = flow("GET /order/7").sql().get(0);
         RuleSource.Snippet sqlSnippet = t.get("demo.rules.OrderMapper.getOrder");
+        assertEquals(RuleSource.TextKind.RENDERED_SQL, sqlSnippet.kind());
+        assertEquals(new Analysis.Location("src/main/resources/demo/rules/OrderMapper.xml", 3), sqlSnippet.location());
         assertEquals(sql.location(), sqlSnippet.location());
         assertEquals(sql.location().line(), sqlSnippet.lastLine());
         assertEquals(sql.text(), sqlSnippet.text());
@@ -264,6 +273,81 @@ class RuleSourceTest {
                 && c.calleeId().equals(SVC + "#find(int)")));
         assertTrue(report.calls().stream().anyMatch(c -> c.callerId().equals(SVC + "#find(int)")
                 && c.calleeId().equals(IMPL + "#find(int)")));
+    }
+
+    @Test
+    void renderedSqlIsExplicitAndAnchoredAtTheStatementStartTag() throws IOException {
+        fixture();
+        write(root, "src/main/resources/demo/rules/OrderMapper.xml", """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <mapper namespace="demo.rules.OrderMapper">
+                  <sql id="cols">ORDERID, STATUS</sql>
+                  <select id="getOrder">
+                    SELECT <include refid="cols"/>
+                    FROM ORDERS
+                    <where>
+                      <if test="id > 0">ORDERID = #{id}</if>
+                    </where>
+                  </select>
+                </mapper>
+                """);
+        RuleSource.Snippet sql = byTarget(RuleSource.collect(root, flow("GET /order/7")))
+                .get("demo.rules.OrderMapper.getOrder");
+
+        assertEquals(RuleSource.TextKind.RENDERED_SQL, sql.kind());
+        // Anchor: the line reported for the single-line <select> opening tag (4), not the fragment (3)
+        // or any clause line.
+        assertEquals(new Analysis.Location("src/main/resources/demo/rules/OrderMapper.xml", 4), sql.location());
+        assertEquals(4, sql.lastLine());
+        // Rendered: include expanded, dynamic branch merged, whitespace normalized; not a file slice.
+        assertTrue(sql.text().contains("ORDERID, STATUS"), sql.text());
+        assertTrue(sql.text().contains("ORDERID = #{id}"), sql.text());
+        assertFalse(sql.text().contains("\n"), sql.text());
+        assertFalse(sql.text().contains("<include"), sql.text());
+    }
+
+    @Test
+    void textKindsHaveStableWireNamesAndCompatibleConstructor() {
+        assertEquals("source", RuleSource.TextKind.SOURCE.wireName());
+        assertEquals("rendered_sql", RuleSource.TextKind.RENDERED_SQL.wireName());
+        assertEquals("rendered_sql", RuleSource.TextKind.RENDERED_SQL.toString());
+
+        Analysis.Location at = new Analysis.Location("A.java", 3);
+        RuleSource.Snippet legacy = new RuleSource.Snippet("E1", "a.A#m()", at, 5, "void m() {}");
+        assertEquals(RuleSource.TextKind.SOURCE, legacy.kind());
+        assertEquals(new RuleSource.Snippet("E1", "a.A#m()", at, 5, "void m() {}", RuleSource.TextKind.SOURCE), legacy);
+
+        Analysis.Location xml = new Analysis.Location("M.xml", 4);
+        assertEquals(4, new RuleSource.Snippet("E2", "ns.q", xml, 4, "SELECT 1", RuleSource.TextKind.RENDERED_SQL)
+                .lastLine());
+        assertThrows(IllegalArgumentException.class,
+                () -> new RuleSource.Snippet("E2", "ns.q", xml, 6, "SELECT 1", RuleSource.TextKind.RENDERED_SQL));
+        assertThrows(NullPointerException.class, () -> new RuleSource.Snippet("E2", "ns.q", xml, 4, "x", null));
+    }
+
+    @Test
+    void inMemoryOverloadMatchesFileCollectionAndUsesOnlyFlowIds() throws IOException {
+        fixture();
+        Queries.Flow flow = flow("GET /order/7");
+        Set<String> ids = RuleSource.methodIds(flow);
+        assertEquals(List.of(CTRL + "#view(int)", SVC + "#find(int)", IMPL + "#find(int)",
+                IMPL + "#check(java.lang.Object)"), ids.stream().filter(id -> !id.startsWith(MAPPER)).toList());
+
+        Map<String, JavaFlow.MethodSource> sources = new LinkedHashMap<>(JavaFlow.methodSources(root, ids, new ArrayList<>()));
+        assertEquals(RuleSource.collect(root, flow), RuleSource.collect(flow, sources));
+
+        // Entries outside the flow's IDs, or filed under another ID, are never used.
+        JavaFlow.MethodSource report = JavaFlow.methodSources(root, Set.of(IMPL + "#report()"), new ArrayList<>())
+                .get(IMPL + "#report()");
+        sources.put(IMPL + "#report()", report);
+        sources.put(IMPL + "#check(java.lang.Object)", report);
+        List<RuleSource.Snippet> snippets = RuleSource.collect(flow, sources);
+        assertFalse(snippets.stream().anyMatch(s -> s.text().contains("\"r\"")), snippets.toString());
+        assertFalse(snippets.stream().anyMatch(s -> s.target().equals(IMPL + "#check(java.lang.Object)")));
+
+        assertThrows(IOException.class, () -> RuleSource.collect(flow, Map.of()));
+        Analysis.Route bad = new Analysis.Route("GET", "/bad", "not-a-method", flow.route().location());
+        assertThrows(IOException.class, () -> RuleSource.methodIds(new Queries.Flow(bad, List.of(), List.of())));
     }
 
     @Test

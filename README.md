@@ -30,7 +30,7 @@ java -jar build/libs/spelunk.jar extract-rules 'POST /order/new' --db build/spel
 java -jar build/libs/spelunk.jar rules 'POST /order/new' --db build/spelunk.db
 ```
 
-`extract-rules`는 해당 API에서 정적으로 도달할 수 있는 Java 메서드와 MyBatis SQL을 Claude에 전송합니다. 회사 코드 등 공개되지 않은 소스는 외부 LLM 전송이 승인된 범위에서만 사용합니다. 입력, 출력, 분기, 상태 전이, 예외에 대해 제출한 근거 범위 안의 파일·줄 번호를 확인한 뒤 결과를 SQLite에 저장합니다.
+`extract-rules`는 해당 API에서 정적으로 도달할 수 있는 Java 메서드와 MyBatis SQL을 Claude에 전송합니다. 회사 코드 등 공개되지 않은 소스는 외부 LLM 전송이 승인된 범위에서만 사용합니다. 입력, 출력, 분기, 상태 전이, 예외에 대해 제출한 근거 범위 안의 파일·줄 번호를 확인한 뒤 결과를 SQLite에 저장합니다. Java 근거는 `source`로 표시하고, 재구성된 SQL 근거는 `rendered_sql`로 표시해 매퍼 선언 위치를 가리킵니다.
 
 저장된 규칙의 상태는 `extracted`입니다. 규칙 해석은 M4의 특성화 테스트에서 검증합니다. `rules`와 MCP 조회는 저장소에서만 읽습니다. `not_extracted`는 매칭된 API에 저장된 추출 결과가 없음을 뜻하며, 재스캔하면 해당 DB의 기존 규칙이 초기화됩니다.
 

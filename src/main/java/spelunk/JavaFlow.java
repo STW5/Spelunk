@@ -116,7 +116,16 @@ public final class JavaFlow {
 
     public static void scan(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls,
                             List<String> diagnostics) throws IOException {
-        new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics).run();
+        new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics).run(null);
+    }
+
+    /** Extracts the graph and requested evidence from the same parsed Java text. */
+    static Map<String, MethodSource> scanWithSources(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls,
+                                                     List<String> diagnostics, Set<String> methods) throws IOException {
+        Scanner scanner = new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics);
+        Map<String, String> texts = new HashMap<>();
+        scanner.run(texts);
+        return scanner.methodSources(methods, texts);
     }
 
     /**
@@ -278,8 +287,8 @@ public final class JavaFlow {
             this.diagnostics = diagnostics;
         }
 
-        void run() throws IOException {
-            Map<String, CompilationUnit> units = load(null);
+        void run(Map<String, String> texts) throws IOException {
+            Map<String, CompilationUnit> units = load(texts);
             MemoryTypeSolver sourceTypes = new MemoryTypeSolver();
             CombinedTypeSolver solver = new CombinedTypeSolver(new ReflectionTypeSolver(true), sourceTypes);
             JavaSymbolSolver symbolSolver = new JavaSymbolSolver(solver);
@@ -375,6 +384,10 @@ public final class JavaFlow {
         Map<String, MethodSource> methodSources(Set<String> ids) throws IOException {
             Map<String, String> texts = new HashMap<>();
             load(texts);
+            return methodSources(ids, texts);
+        }
+
+        private Map<String, MethodSource> methodSources(Set<String> ids, Map<String, String> texts) {
             Map<String, MethodSource> out = new LinkedHashMap<>();
             for (String id : ids) {
                 MethodInfo m = methodsById.get(id);

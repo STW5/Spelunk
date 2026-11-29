@@ -151,7 +151,8 @@ class McpStdioIntegrationTest {
                 .filter(r -> r.httpMethod().equals("GET") && r.path().equals("/pets"))
                 .findFirst().orElseThrow();
         var finding = new BusinessRules.Finding("output", "pets", "", "returns the pet list",
-                List.of(new BusinessRules.Evidence(route.location().file(), route.location().line(), route.methodId())));
+                List.of(new BusinessRules.Evidence(route.location().file(), route.location().line(),
+                        route.methodId(), "source")));
         var extraction = new BusinessRules.Extraction("fixture", "2026-11-29T00:00:00Z", "fixture-hash",
                 List.of(finding));
         store.saveRules(db, store.scanId(db), route, JSON.writeValueAsString(extraction));
