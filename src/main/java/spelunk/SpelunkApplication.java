@@ -12,14 +12,11 @@ import tools.jackson.databind.json.JsonMapper;
  * Spring Boot entry point for the Spelunk CLI and MCP stdio server.
  *
  * <p>Non-web: no embedded HTTP server is started. stdout is reserved for command output or MCP
- * JSON-RPC frames; logging is routed to stderr. The analyzers ({@link Analysis}, {@link JavaFlow},
- * {@link MyBatisScan}) and {@link Queries} stay framework-independent and are only called from here.
+ * JSON-RPC frames; logging is routed to stderr. Spring configures the application service and
+ * its adapters, and the analysis package runs independently of the Boot context.
  */
 @SpringBootApplication
 public class SpelunkApplication {
-
-    public static final String NAME = "spelunk";
-    public static final String VERSION = "0.2.0-SNAPSHOT";
 
     public static void main(String[] args) {
         SpringApplication app = new SpringApplication(SpelunkApplication.class);

@@ -12,4 +12,20 @@
 
 모델 호출은 `extract-rules`에서 실행합니다. Java 메서드 근거와 구조 비교용 그래프를 동일한 파싱 결과에서 얻습니다. SQL 근거는 분석기가 재구성한 SQL과 매퍼 선언 위치를 담습니다. CLI와 MCP의 규칙 조회는 로컬 SQLite를 읽습니다. 재스캔과 동시에 들어온 추출 응답은 스캔 ID를 검사해 이전 분석 자료가 새 결과에 섞이지 않게 합니다. 근거 위치를 확인한 규칙을 `extracted`로 기록하고, 행동 검증은 M4에서 수행합니다.
 
+## 코드 경계
+
+| 패키지 | 책임 | 의존 방향 |
+| --- | --- | --- |
+| `spelunk` | Spring Boot 진입점과 공용 JSON 설정 | 루트에서 하위 패키지의 Spring 컴포넌트 탐색 |
+| `spelunk.cli` | 인자 파싱, 명령 실행, CLI 출력 | `application`, 서버 시작 시 `mcp` |
+| `spelunk.mcp` | stdio 요청과 응답, MCP SDK 전송 | `application` |
+| `spelunk.application` | 스캔·조회·규칙 추출·사용량 처리, `RuleModel` 계약 | `analysis`, `storage` |
+| `spelunk.analysis` | Java·MyBatis 분석, 그래프 조회, 출처 근거 수집 | JDK, JavaParser |
+| `spelunk.storage` | 그래프·규칙·사용량의 SQLite 저장 | `analysis`의 결과 모델 |
+| `spelunk.llm` | Claude Code 프로세스 실행 및 응답 수신 | `application`의 `RuleModel` |
+
+패키지 경계의 근거, 검토한 대안, 호환성 검증은 [ADR 0001](adr/0001-package-boundaries.md)에 기록합니다.
+
+## 공개 검증 데이터
+
 공개 데모는 MyBatis JPetStore 6.4.0으로 고정합니다. URL과 SQL 연결은 직접 작성한 기준과 비교합니다. 규칙 추출, 특성화 테스트, 동치성 검증의 단계는 [PRD](../prd.md)를 따릅니다.
