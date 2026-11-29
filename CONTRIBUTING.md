@@ -29,7 +29,9 @@ Tested: 분석 루트 경계 회귀 테스트와 JPetStore 검증
 
 ## 문서 갱신
 
-실행법과 설정은 README, 요구사항과 마일스톤은 PRD, 설계 결정은 [아키텍처 문서](docs/architecture.md), 협업 규칙은 이 파일에 반영합니다. PR의 `## 문서 영향`에 `갱신: README.md, docs/architecture.md` 또는 `없음: 내부 구현 변경으로 사용법에 영향이 없음`처럼 적습니다.
+실행법과 설정은 README, 요구사항과 마일스톤은 PRD, 현재 구조는 [아키텍처 문서](docs/architecture.md), 협업 규칙은 이 파일에 반영합니다. PR의 `## 문서 영향`에 `갱신: README.md, docs/architecture.md` 또는 `없음: 내부 구현 변경으로 사용법에 영향이 없음`처럼 적습니다.
+
+패키지 경계, 외부 연동, 데이터 형식처럼 후속 작업에 영향을 주는 설계 결정은 [별도 ADR](docs/adr/)에 기록합니다. 번호가 붙은 새 Markdown 파일에 당시 제약, 선택의 근거, 검토한 대안과 절충점, 검증 결과를 적고 관련 이슈와 PR에서 링크합니다.
 
 ## Java와 Spring Boot
 
