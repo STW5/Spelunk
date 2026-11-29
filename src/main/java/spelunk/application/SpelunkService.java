@@ -9,12 +9,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import spelunk.analysis.Analysis;
 import spelunk.analysis.Queries;
 import spelunk.analysis.RuleSource;
 import spelunk.storage.Store;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -201,33 +203,42 @@ public class SpelunkService {
     public synchronized Result businessRules(Path db, String url) throws IOException {
         Loaded l = load(db);
         List<Analysis.Route> routes = l.queries().getApiFlow(url).stream().map(Queries.Flow::route).toList();
-        Map<Analysis.Route, String> stored = store.loadRules(db, l.scanId(), routes);
+        return rulesResponse(url, routes, store.loadRules(db, l.scanId(), routes));
+    }
+
+    private Result rulesResponse(String url, List<Analysis.Route> routes, Map<Analysis.Route, String> stored)
+            throws IOException {
         List<Object> rules = new ArrayList<>();
         List<Object> extractions = new ArrayList<>();
         for (var entry : stored.entrySet()) {
             Map<String, Object> sourceRoute = route(entry.getKey());
-            BusinessRules.Extraction data;
-            try {
-                data = json.readValue(entry.getValue(), BusinessRules.Extraction.class);
-            } catch (JacksonException e) {
-                Analysis.Route route = entry.getKey();
-                throw new IOException("invalid saved extraction for " + route.httpMethod() + " " + route.path(), e);
-            }
+            BusinessRules.Extraction data = readExtraction(entry.getKey(), entry.getValue());
+            Map<Integer, List<RuleVerification.Check>> checks = data.verifications().stream()
+                    .collect(Collectors.groupingBy(RuleVerification.Check::ruleNumber));
             Map<String, Object> extraction = new LinkedHashMap<>();
             extraction.put("route", sourceRoute);
             extraction.put("model", data.model());
             extraction.put("extractedAt", data.extractedAt());
             extraction.put("sourceDigest", data.sourceDigest());
             extractions.add(extraction);
+            int ruleNumber = 0;
             for (BusinessRules.Finding finding : data.rules()) {
                 Map<String, Object> rule = new LinkedHashMap<>();
+                rule.put("ruleNumber", ++ruleNumber);
                 rule.put("route", sourceRoute);
                 rule.put("type", finding.type());
                 rule.put("subject", finding.subject());
                 rule.put("condition", finding.condition());
                 rule.put("outcome", finding.outcome());
                 rule.put("evidence", finding.evidence());
-                rule.put("status", "extracted");
+                List<RuleVerification.Check> verification = checks.get(ruleNumber);
+                if (verification == null) {
+                    rule.put("status", "extracted");
+                } else {
+                    boolean matched = verification.stream().allMatch(RuleVerification.Check::matched);
+                    rule.put("status", matched ? "verified" : "mismatched");
+                    rule.put("verification", verification);
+                }
                 rules.add(rule);
             }
         }
@@ -247,6 +258,39 @@ public class SpelunkService {
         body.put("matchedRoutes", routes.stream().map(SpelunkService::route).toList());
         body.put("extractions", extractions);
         return new Result(body, rules.size());
+    }
+
+    /** Applies one curated mapping and one observation report to the current route extraction. */
+    public Result verifyRules(Path db, String url, Path mapping, Path observations) throws IOException {
+        Loaded loaded;
+        synchronized (this) {
+            loaded = load(db);
+        }
+        List<Queries.Flow> matches = loaded.queries().getApiFlow(url);
+        if (matches.isEmpty()) {
+            throw new IOException("no route matched; run routes to list extracted APIs");
+        }
+        Analysis.Route route = selectRuleFlow(matches, url).route();
+        String previous = store.loadRules(db, loaded.scanId(), List.of(route)).get(route);
+        if (previous == null) {
+            throw new IOException("no extraction saved for this route; run extract-rules first");
+        }
+        BusinessRules.Extraction data = readExtraction(route, previous);
+        List<RuleVerification.Check> checks = RuleVerification.compare(json, data, mapping, observations);
+        var verified = new BusinessRules.Extraction(
+                data.model(), data.extractedAt(), data.sourceDigest(), data.rules(), checks);
+        String payload = json.writeValueAsString(verified);
+        store.replaceRules(db, loaded.scanId(), route, previous, payload);
+        return rulesResponse(url, List.of(route), Map.of(route, payload));
+    }
+
+    private BusinessRules.Extraction readExtraction(Analysis.Route route, String payload) throws IOException {
+        try {
+            return json.readerFor(BusinessRules.Extraction.class)
+                    .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(payload);
+        } catch (JacksonException e) {
+            throw new IOException("invalid saved extraction for " + route.httpMethod() + " " + route.path(), e);
+        }
     }
 
     public Result extractRules(Path db, String url) throws IOException {

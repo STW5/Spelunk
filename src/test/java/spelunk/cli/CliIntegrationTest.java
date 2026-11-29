@@ -123,4 +123,16 @@ class CliIntegrationTest {
         assertEquals("", unknown.out());
         assertTrue(unknown.err().contains("usage: spelunk"), unknown.err());
     }
+
+    @Test
+    void verifyRulesRequiresUrlMappingAndObservations() throws Exception {
+        AppFixture.Run help = AppFixture.run(work, "--help");
+        assertEquals(0, help.exit(), help.err());
+        assertTrue(help.out().contains("verify-rules <url> <mapping.json> <observations.json>"), help.out());
+
+        AppFixture.Run missing = AppFixture.run(work, "verify-rules", "/pets", "mapping.json", "--db", db.toString());
+        assertEquals(2, missing.exit());
+        assertEquals("", missing.out());
+        assertTrue(missing.err().contains("expected <url> <mapping.json> <observations.json>"), missing.err());
+    }
 }

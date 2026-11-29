@@ -555,16 +555,69 @@
     }
 
     if (rules.length === 0) return;
+    const tally = { extracted: 0, verified: 0, mismatched: 0 };
+    for (const r of rules) if (r.status in tally) tally[r.status] += 1;
+    out.append(h("div", { class: "summary rule-tally" },
+      ["verified", "mismatched", "extracted"].map((s) =>
+        h("span", { class: "stat", dataset: { status: s } }, VERIFY_STATUS[s], h("strong", { text: tally[s] })))));
     const matched = Array.isArray(body.matchedRoutes) ? body.matchedRoutes : [];
     const multiRoute = matched.length > 1 || new Set(rules.map((r) => (r.route ? routeId(r.route) : ""))).size > 1;
     out.append(h("section", { class: "block" },
       h("ul", { class: "rule-list" }, rules.map((r) => ruleItem(r, multiRoute)))));
   }
 
+  // Per-rule verification status. extracted = no characterization case has checked this rule yet.
+  const VERIFY_STATUS = { extracted: "검증 전", verified: "검증됨", mismatched: "불일치" };
+
+  // Stable JSON text for an expected/observed value (sorted keys). Strings stay quoted so that
+  // false and "false" read differently.
+  function fmtValue(v) {
+    if (v === undefined) return "undefined";
+    const sort = (x) => {
+      if (Array.isArray(x)) return x.map(sort);
+      if (x && typeof x === "object") return Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort(x[k])]));
+      return x;
+    };
+    return JSON.stringify(sort(v));
+  }
+
+  function checkItem(c) {
+    const expected = c.expected && typeof c.expected === "object" ? c.expected : {};
+    const observed = c.observed && typeof c.observed === "object" ? c.observed : {};
+    const keys = Array.from(new Set(Object.keys(expected).concat(Object.keys(observed),
+      Array.isArray(c.differences) ? c.differences.map(String) : [])));
+    const cell = (obj, k) => (Object.prototype.hasOwnProperty.call(obj, k)
+      ? h("td", { class: "mono wrap", text: fmtValue(obj[k]) })
+      : h("td", { class: "mono wrap missing", text: "없음" }));
+    const ok = c.matched === true;
+    // Prefer the server's field-level verdict; compare display text only for older payloads.
+    const serverDiff = Array.isArray(c.differences) ? new Set(c.differences.map(String)) : null;
+    const has = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const differs = (k) => (serverDiff
+      ? serverDiff.has(k)
+      : !(has(expected, k) && has(observed, k) && fmtValue(expected[k]) === fmtValue(observed[k])));
+    return h("li", { class: "rule-check", dataset: { matched: String(ok) } },
+      h("div", { class: "rule-check-head" },
+        h("span", { class: "rule-check-result", text: ok ? "일치" : "불일치" }),
+        h("span", { class: "mono rule-check-case", text: c.caseId || "케이스 미상" }),
+        c.suite ? h("span", { class: "loc", text: c.suite }) : null),
+      keys.length
+        ? h("div", { class: "table-wrap" },
+            h("table", { class: "grid rule-check-grid" },
+              h("thead", null, h("tr", null, h("th", { text: "항목" }), h("th", { text: "기대" }), h("th", { text: "관찰" }))),
+              h("tbody", null, keys.map((k) => h("tr", { dataset: { diff: String(differs(k)) } },
+                h("td", { class: "mono", text: k }), cell(expected, k), cell(observed, k))))))
+        : h("p", { class: "loc", text: "기대값과 관찰값이 기록되지 않았습니다." }));
+  }
+
   function ruleItem(r, showRoute) {
     const evidence = Array.isArray(r.evidence) ? r.evidence : [];
-    return h("li", { class: "rule" },
+    const checks = Array.isArray(r.verification) ? r.verification : [];
+    const status = r.status || "extracted";
+    return h("li", { class: "rule", dataset: { status } },
       h("div", { class: "rule-head" },
+        r.ruleNumber != null ? h("span", { class: "rule-number", text: `#${r.ruleNumber}` }) : null,
+        h("span", { class: "rule-status", dataset: { status }, text: VERIFY_STATUS[status] || status }),
         h("span", { class: "rule-type", text: r.type || "규칙" }),
         h("span", { class: "rule-subject", text: r.subject || "" }),
         showRoute && r.route
@@ -579,7 +632,10 @@
               fmtAt(e),
               e.target ? ` · ${e.target}` : null,
               e.kind ? h("span", { class: "kind", text: ` (${e.kind})` }) : null)))
-          : "근거 없음")));
+          : "근거 없음"),
+        checks.length
+          ? [h("dt", { text: "검증" }), h("dd", null, h("ul", { class: "rule-checks" }, checks.map(checkItem)))]
+          : null));
   }
 
   // ------------------------------------------------------------ lookup

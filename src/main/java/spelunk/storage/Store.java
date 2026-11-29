@@ -226,6 +226,47 @@ public class Store {
 
     /** Stores one extraction against the scan that supplied its source. */
     public void saveRules(Path db, String expectedScan, Analysis.Route route, String payload) throws IOException {
+        writeRules(db, expectedScan, c -> {
+            try (Statement st = c.createStatement()) {
+                st.execute(RULES_DDL);
+            }
+            try (PreparedStatement ps = c.prepareStatement("""
+                    INSERT INTO business_rules (scan_id, http_method, path, method_id, payload)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (scan_id, http_method, path, method_id)
+                    DO UPDATE SET payload = excluded.payload
+                    """)) {
+                bindRuleRoute(ps, 1, expectedScan, route);
+                ps.setString(5, payload);
+                ps.executeUpdate();
+            }
+        });
+    }
+
+    /** Keeps a verification tied to the exact extraction that was compared. */
+    public void replaceRules(Path db, String expectedScan, Analysis.Route route, String previous, String payload)
+            throws IOException {
+        writeRules(db, expectedScan, c -> {
+            try (PreparedStatement ps = c.prepareStatement("""
+                    UPDATE business_rules SET payload = ?
+                    WHERE scan_id = ? AND http_method = ? AND path = ? AND method_id = ? AND payload = ?
+                    """)) {
+                ps.setString(1, payload);
+                bindRuleRoute(ps, 2, expectedScan, route);
+                ps.setString(6, previous);
+                if (ps.executeUpdate() != 1) {
+                    throw new IOException("extraction changed while verifying rules; reload the current rules");
+                }
+            }
+        });
+    }
+
+    @FunctionalInterface
+    private interface RuleWrite {
+        void run(Connection connection) throws SQLException, IOException;
+    }
+
+    private void writeRules(Path db, String expectedScan, RuleWrite update) throws IOException {
         if (!Files.isRegularFile(db)) {
             throw new IOException(noStore(db));
         }
@@ -234,19 +275,7 @@ public class Store {
             try {
                 requireCurrent(c, db);
                 requireScan(c, expectedScan);
-                try (Statement st = c.createStatement()) {
-                    st.execute(RULES_DDL);
-                }
-                try (PreparedStatement ps = c.prepareStatement("""
-                        INSERT INTO business_rules (scan_id, http_method, path, method_id, payload)
-                        VALUES (?, ?, ?, ?, ?)
-                        ON CONFLICT (scan_id, http_method, path, method_id)
-                        DO UPDATE SET payload = excluded.payload
-                        """)) {
-                    bindRuleRoute(ps, expectedScan, route);
-                    ps.setString(5, payload);
-                    ps.executeUpdate();
-                }
+                update.run(c);
                 c.commit();
             } catch (IOException | SQLException | RuntimeException e) {
                 rollbackQuietly(c);
@@ -271,7 +300,7 @@ public class Store {
                         WHERE scan_id = ? AND http_method = ? AND path = ? AND method_id = ?
                         """)) {
                     for (Analysis.Route route : routes) {
-                        bindRuleRoute(ps, expectedScan, route);
+                        bindRuleRoute(ps, 1, expectedScan, route);
                         try (ResultSet rs = ps.executeQuery()) {
                             if (rs.next()) {
                                 out.put(route, rs.getString(1));
@@ -284,11 +313,12 @@ public class Store {
         });
     }
 
-    private static void bindRuleRoute(PreparedStatement ps, String scan, Analysis.Route route) throws SQLException {
-        ps.setString(1, scan);
-        ps.setString(2, route.httpMethod());
-        ps.setString(3, route.path());
-        ps.setString(4, route.methodId());
+    private static void bindRuleRoute(PreparedStatement ps, int first, String scan, Analysis.Route route)
+            throws SQLException {
+        ps.setString(first, scan);
+        ps.setString(first + 1, route.httpMethod());
+        ps.setString(first + 2, route.path());
+        ps.setString(first + 3, route.methodId());
     }
 
     private static void requireScan(Connection c, String expected) throws SQLException, IOException {

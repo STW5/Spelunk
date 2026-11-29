@@ -220,6 +220,27 @@ class StoreSafetyTest {
 
     // ---------------------------------------------------------------- fixtures
 
+    @Test
+    void verificationCanOnlyReplaceTheExactExtractionUnderTheSameScan() throws IOException {
+        Path db = dir.resolve("rules.db");
+        Analysis.Report report = report("rules", 3);
+        Analysis.Route route = report.routes().get(0);
+        store.save(db, report, Map.of());
+        String scan = store.scanId(db);
+
+        store.saveRules(db, scan, route, "extracted");
+        store.replaceRules(db, scan, route, "extracted", "verified");
+        assertEquals("verified", store.loadRules(db, scan, List.of(route)).get(route));
+
+        store.saveRules(db, scan, route, "new extraction");
+        assertThrows(IOException.class, () -> store.replaceRules(db, scan, route, "verified", "stale"));
+        assertEquals("new extraction", store.loadRules(db, scan, List.of(route)).get(route));
+
+        store.save(db, report, Map.of());
+        assertThrows(IOException.class, () -> store.replaceRules(db, scan, route, "new extraction", "stale"));
+        assertTrue(store.loadRules(db, store.scanId(db), List.of(route)).isEmpty());
+    }
+
     private static Analysis.Report report(String tag, int n) {
         List<Analysis.Route> routes = new ArrayList<>();
         List<Analysis.Call> calls = new ArrayList<>();

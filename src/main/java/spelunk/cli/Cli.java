@@ -26,6 +26,8 @@ import tools.jackson.databind.json.JsonMapper;
  * spelunk table &lt;name&gt;      [--db ...]          find_table_usage
  * spelunk impact &lt;method&gt;   [--db ...]          impact_of_change
  * spelunk extract-rules &lt;url&gt; [--db ...]          extract and save rules for one route with Claude
+ * spelunk verify-rules &lt;url&gt; &lt;mapping.json&gt; &lt;observations.json&gt; [--db ...]
+ *                                                 record characterization results against stored rules
  * spelunk rules &lt;url&gt;       [--db ...]          get_business_rules (stored rules)
  * spelunk diagnostics         [--db ...]          analyzer and query diagnostics
  * spelunk usage               [--db ...]          MCP usage log summary
@@ -47,6 +49,8 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
             "  table <name>         routes that read/write a table (find_table_usage)",
             "  impact <method>      routes affected by a method or SQL ID change (impact_of_change)",
             "  extract-rules <url>  send reachable source evidence to Claude and store the rules for one API",
+            "  verify-rules <url> <mapping.json> <observations.json>",
+            "                       compare characterization observations with stored rules and save the result",
             "  rules <url>          stored business rules (get_business_rules)",
             "  diagnostics          analyzer and query diagnostics",
             "  usage                MCP usage summary (who/tool/count; arguments are never stored)",
@@ -127,6 +131,12 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
                     return emit(out, service.businessRules(db, one(rest, "url")));
                 case "extract-rules":
                     return emit(out, service.extractRules(db, one(rest, "url")));
+                case "verify-rules": {
+                    if (rest.size() != 3) {
+                        throw new UsageException("expected <url> <mapping.json> <observations.json>");
+                    }
+                    return emit(out, service.verifyRules(db, rest.get(0), Path.of(rest.get(1)), Path.of(rest.get(2))));
+                }
                 case "diagnostics":
                     none(rest);
                     return emit(out, service.diagnostics(db));

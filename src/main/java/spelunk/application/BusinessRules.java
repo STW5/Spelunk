@@ -1,5 +1,6 @@
 package spelunk.application;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -76,9 +77,15 @@ final class BusinessRules {
         }
     }
 
-    record Extraction(String model, String extractedAt, String sourceDigest, List<Finding> rules) {
+    record Extraction(String model, String extractedAt, String sourceDigest, List<Finding> rules,
+                      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<RuleVerification.Check> verifications) {
         Extraction {
             rules = List.copyOf(rules);
+            verifications = verifications == null ? List.of() : List.copyOf(verifications);
+        }
+
+        Extraction(String model, String extractedAt, String sourceDigest, List<Finding> rules) {
+            this(model, extractedAt, sourceDigest, rules, List.of());
         }
     }
 
