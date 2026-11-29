@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -52,7 +53,10 @@ class WebHttpIntegrationTest {
     static void startServers() throws Exception {
         Path root = AppFixture.writePetShop(Files.createDirectories(work.resolve("petshop")));
         db = work.resolve("graph.db");
-        AppFixture.Run scan = AppFixture.run(work, "scan", root.toString(), "--db", db.toString());
+        // A host-wide Spring setting must not turn an operator command into a web process.
+        AppFixture.Run scan = AppFixture.run(work,
+                Map.of("SPRING_MAIN_WEB_APPLICATION_TYPE", "servlet", "SERVER_PORT", "0"),
+                "scan", root.toString(), "--db", db.toString());
         assertEquals(0, scan.exit(), scan.err());
         Path garbage = Files.writeString(work.resolve("garbage.db"), "not a sqlite database\n");
 
@@ -80,6 +84,8 @@ class WebHttpIntegrationTest {
                 .redirectError(err.toFile())
                 .redirectOutput(out.toFile());
         pb.environment().remove("SPELUNK_WEB_DATABASE");
+        // Likewise a host may still carry the old CLI-only mode setting.
+        pb.environment().put("SPRING_MAIN_WEB_APPLICATION_TYPE", "none");
         pb.environment().remove("SERVER_ADDRESS");
         pb.environment().remove("SERVER_PORT");
         Process p = pb.start();

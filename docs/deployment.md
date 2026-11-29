@@ -26,6 +26,8 @@ java -jar /srv/spelunk/spelunk.jar web \
 | `SERVER_ADDRESS` | `127.0.0.1` | HTTP 바인딩 주소 |
 | `SERVER_PORT` | `8080` | HTTP 포트 |
 
+첫 번째 명령으로 실행 모드를 정합니다. `web`은 HTTP를 열고 `scan`과 `mcp` 등은 기존 명령으로 실행합니다.
+
 팀 접속은 서버의 리버스 프록시에서 TLS와 조직 인증을 적용해 전달합니다. 웹 앱의 HTTP 포트는 프록시를 통해서만 접근하도록 설정합니다. 외부 공유용 데모는 공개 JPetStore 데이터로 별도 구성합니다.
 
 ## 확인
