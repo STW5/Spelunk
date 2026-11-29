@@ -1,9 +1,40 @@
 # Spelunk 작업 흐름
 
-1. [PRD](prd.md)의 기능과 마일스톤을 GitHub 이슈에 연결합니다. 변경 범위, 완료 기준, 검증 방법, 선행 이슈를 적습니다.
-2. 작업마다 `issue/<이슈 번호>-<짧은 이름>` 브랜치를 사용합니다. 여러 작업을 동시에 진행할 때는 브랜치별 worktree를 사용하고 공통 인터페이스는 선행 이슈에 기록합니다.
-3. 변경을 확인할 수 있는 상태가 되면 Draft PR을 올립니다. PR 본문에 `Closes #<이슈 번호>`를 쓰고 선행 PR이 있으면 링크합니다. 커밋은 저장소의 Lore 형식을 따릅니다.
-4. 작성자는 실제로 실행한 빌드와 테스트, 결과, 남은 검증을 PR에 적고 리뷰를 요청합니다. 리뷰어는 이슈의 완료 기준, 소스 근거, 변경이 기존 호출자에 미치는 영향과 테스트를 확인합니다.
-5. 리뷰 지적을 반영하고 실패한 검증을 다시 실행한 뒤 병합합니다. 선행 PR이 병합되면 후속 PR의 기준 브랜치와 diff를 다시 확인합니다.
+## 이슈, 브랜치, PR
+
+- 이슈와 PR 제목은 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)의 `type(scope): 목적` 형식을 씁니다. 유형은 `feat`, `fix`, `docs`, `test`, `refactor`, `build`, `ci`, `chore`, `perf`, `style` 중에서 고릅니다. 범위는 변경한 기능에 따라 `analyzer`, `mcp`, `storage`, `workflow`처럼 정합니다.
+- 이슈에는 [PRD](prd.md) 기능이나 마일스톤, 작업 범위, 완료 기준, 검증 방법, 선행 이슈를 적습니다.
+- 브랜치 이름은 `issue/<번호>-<짧은 영문 이름>` 형식을 씁니다. 예시는 `issue/1-static-analysis`입니다. 병렬 작업은 각 브랜치의 worktree에서 진행합니다.
+- 확인 가능한 변경이 생기면 Draft PR을 올립니다. PR 본문에 `Closes #<번호>`, 필요한 선행 PR, 실행한 검증과 남은 항목을 적습니다.
+- 리뷰어는 완료 기준, 근거 위치, 회귀 가능성과 검증을 확인합니다. 조치가 필요한 리뷰를 반영하고 테스트를 다시 실행한 뒤 병합합니다.
+
+## 커밋
+
+커밋 제목에도 `type(scope): 목적`을 씁니다. 본문에는 변경 이유와 선택한 접근을 적고 Lore 트레일러로 이슈와 검증을 연결합니다.
+
+```text
+fix(analyzer): 분석 루트의 소스만 근거로 사용
+
+파일 탐색과 타입 해석에 같은 소스 범위를 적용해 분석 결과의 재현성을 높인다.
+
+Refs: #1
+Confidence: high
+Scope-risk: narrow
+Tested: 분석 루트 경계 회귀 테스트와 JPetStore 검증
+```
+
+`Constraint`, `Rejected`, `Directive`, `Not-tested` 트레일러는 이후 작업에 필요한 결정이나 검증 공백이 있을 때 추가합니다.
+
+로컬 커밋에서 제목 형식을 확인하려면 `git config --local core.hooksPath .githooks`로 저장소 훅을 활성화합니다. GitHub의 `PR conventions` 검사는 PR 제목, 브랜치와 이슈 연결, 문서 영향 기록을 확인합니다.
+
+## 문서 갱신
+
+실행법과 설정은 README, 요구사항과 마일스톤은 PRD, 설계 결정은 [아키텍처 문서](docs/architecture.md), 협업 규칙은 이 파일에 반영합니다. PR의 `## 문서 영향`에 `갱신: README.md, docs/architecture.md` 또는 `없음: 내부 구현 변경으로 사용법에 영향이 없음`처럼 적습니다.
+
+## Java와 Spring Boot
+
+- Gradle에서 Java 17을 최소 실행 버전으로 유지합니다.
+- CLI와 MCP 애플리케이션에서 Spring Boot로 설정, 컴포넌트 연결, 실행 수명주기를 관리합니다. MCP stdio는 공식 Java MCP SDK를 사용하고 표준 출력에는 프로토콜 메시지를 보냅니다.
+- Java 호출 분석, MyBatis 분석, 조회 모델은 순수 Java로 구성합니다. 정적 분석은 JUnit 테스트와 공개 데모 데이터로 검증하고, 저장소와 MCP는 애플리케이션 통합 테스트에서 확인합니다.
 
 공개 JPetStore 소스 또는 합성 픽스처를 이슈, PR, 테스트 로그에 사용합니다. 사내 코드와 스키마, 계정 정보는 사내 승인 절차에 따릅니다.
