@@ -1,0 +1,23 @@
+# Build output
+build/
+out/
+.gradle/
+*.class
+
+# Local analysis stores and MCP usage logs
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Fetched public demo sources (mybatis/jpetstore-6 @ jpetstore-6.4.0)
+demo/
+
+# Tooling state
+.omx/
+.omc/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+.claude/settings.local.json
