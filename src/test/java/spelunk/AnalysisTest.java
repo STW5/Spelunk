@@ -1,5 +1,6 @@
 package spelunk;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -39,5 +40,22 @@ class AnalysisTest {
         Analysis.Report report = Analysis.scan(root);
         assertTrue(report.routes().isEmpty(), report.routes()::toString);
         assertTrue(report.sql().isEmpty(), report.sql()::toString);
+    }
+
+    @Test
+    void excludesGeneratedTestAndToolStateCopiesOfMappers() throws IOException {
+        String mapper = """
+                <mapper namespace="ExampleMapper">
+                    <select id="find">SELECT * FROM example</select>
+                </mapper>
+                """;
+        for (String folder : new String[]{"src/main/resources", "src/test/resources", "out", ".omx"}) {
+            Path location = Files.createDirectories(directory.resolve(folder));
+            Files.writeString(location.resolve("ExampleMapper.xml"), mapper);
+        }
+
+        Analysis.Report report = Analysis.scan(directory);
+        assertEquals(1, report.sql().size());
+        assertEquals("src/main/resources/ExampleMapper.xml", report.sql().get(0).location().file());
     }
 }

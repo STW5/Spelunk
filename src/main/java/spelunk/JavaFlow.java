@@ -42,7 +42,14 @@ import com.github.javaparser.ast.expr.SuperExpr;
 import com.github.javaparser.ast.expr.TextBlockLiteralExpr;
 import com.github.javaparser.ast.expr.ThisExpr;
 import com.github.javaparser.ast.expr.TypeExpr;
+import com.github.javaparser.ast.expr.VariableDeclarationExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithAnnotations;
+import com.github.javaparser.ast.nodeTypes.NodeWithStatements;
+import com.github.javaparser.ast.stmt.ExpressionStmt;
+import com.github.javaparser.ast.stmt.ForEachStmt;
+import com.github.javaparser.ast.stmt.ForStmt;
+import com.github.javaparser.ast.stmt.Statement;
+import com.github.javaparser.ast.stmt.TryStmt;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
@@ -56,7 +63,6 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeS
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -71,8 +77,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * F1 Java side: Spring MVC route extraction and the source-level controller → service → mapper
@@ -125,7 +129,6 @@ public final class JavaFlow {
     private static final Map<String, String> SHORTCUT_MAPPINGS = Map.of(
             "GetMapping", "GET", "PostMapping", "POST", "PutMapping", "PUT",
             "DeleteMapping", "DELETE", "PatchMapping", "PATCH");
-    private static final Set<String> SKIPPED_DIRS = Set.of("target", "build", "out", "node_modules");
     private static final Set<String> OBJECT_METHODS =
             Set.of("toString", "equals", "hashCode", "getClass", "notify", "notifyAll", "wait", "clone", "finalize");
     private static final Set<String> SQL_METHODS = Set.of(
@@ -288,28 +291,7 @@ public final class JavaFlow {
         // ---------------------------------------------------------------- discovery & indexing
 
         private List<Path> javaFiles() throws IOException {
-            try (Stream<Path> walk = Files.walk(root)) {
-                return walk.filter(p -> p.toString().endsWith(".java")
-                                && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
-                        .filter(this::included)
-                        .sorted(Comparator.comparing(this::rel))
-                        .collect(Collectors.toList());
-            }
-        }
-
-        private boolean included(Path file) {
-            Path relative = root.relativize(file);
-            int n = relative.getNameCount();
-            for (int i = 0; i < n - 1; i++) {
-                String seg = relative.getName(i).toString();
-                if (seg.startsWith(".") || SKIPPED_DIRS.contains(seg)) {
-                    return false;
-                }
-                if (seg.equals("src") && i + 1 < n - 1 && relative.getName(i + 1).toString().equals("test")) {
-                    return false;
-                }
-            }
-            return true;
+            return SourceFiles.find(root, file -> file.getFileName().toString().endsWith(".java"), diagnostics);
         }
 
         private String rel(Path file) {
@@ -1379,7 +1361,6 @@ public final class JavaFlow {
             return Scope.UNKNOWN;
         }
 
-        @SuppressWarnings("unchecked") // findAncestor(Class<N>...) varargs
         private Scope nameType(NameExpr n, TypeInfo ctx, MethodDeclaration md) {
             String name = n.getNameAsString();
             for (Node p = n.getParentNode().orElse(null); p != null && p != md; p = p.getParentNode().orElse(null)) {
@@ -1400,13 +1381,7 @@ public final class JavaFlow {
                     return new Scope(resolveType(p.getType(), p) + (p.isVarArgs() ? "[]" : ""), null);
                 }
             }
-            VariableDeclarator local = null;
-            for (VariableDeclarator v : md.findAll(VariableDeclarator.class)) {
-                if (v.getNameAsString().equals(name) && siteLine(v) <= siteLine(n)
-                        && v.findAncestor(MethodDeclaration.class).orElse(null) == md) {
-                    local = v;
-                }
-            }
+            VariableDeclarator local = visibleLocal(n, name, md);
             if (local != null) {
                 if (local.getType().isVarType()) {
                     return new Scope(solverType(n), null);
@@ -1422,6 +1397,66 @@ public final class JavaFlow {
             String asType = resolveSimpleTypeName(name, n);
             if (asType != null && types.containsKey(asType)) {
                 return new Scope(asType, null);
+            }
+            return null;
+        }
+
+        /**
+         * The local variable named {@code name} whose scope contains {@code use}: walks the enclosing
+         * statements up to {@code md} and only considers declarations that precede the use within the
+         * same block, switch entry, declaration list, {@code for} header, enhanced-for or try resources.
+         */
+        private static VariableDeclarator visibleLocal(Node use, String name, MethodDeclaration md) {
+            Node child = use;
+            for (Node p = use.getParentNode().orElse(null); p != null && p != md;
+                    child = p, p = p.getParentNode().orElse(null)) {
+                List<Node> before = new ArrayList<>();
+                if (p instanceof NodeWithStatements<?> ws) {
+                    for (Statement s : ws.getStatements()) {
+                        if (s == child) {
+                            break;
+                        }
+                        if (s instanceof ExpressionStmt es) {
+                            before.add(es.getExpression());
+                        }
+                    }
+                } else if (p instanceof VariableDeclarationExpr vde) {
+                    for (VariableDeclarator v : vde.getVariables()) {
+                        if (v == child) {
+                            break;
+                        }
+                        before.add(v);
+                    }
+                } else if (p instanceof ForStmt fs) {
+                    for (Expression init : fs.getInitialization()) {
+                        if (init == child) {
+                            break;
+                        }
+                        before.add(init);
+                    }
+                } else if (p instanceof ForEachStmt fe && child == fe.getBody()) {
+                    before.add(fe.getVariable());
+                } else if (p instanceof TryStmt ts && (child == ts.getTryBlock() || child instanceof Expression)) {
+                    // Resources are in scope for later resources and the try block, not catch/finally.
+                    for (Expression r : ts.getResources()) {
+                        if (r == child) {
+                            break;
+                        }
+                        before.add(r);
+                    }
+                }
+                for (Node b : before) {
+                    if (b instanceof VariableDeclarator v && v.getNameAsString().equals(name)) {
+                        return v;
+                    }
+                    if (b instanceof VariableDeclarationExpr vde) {
+                        for (VariableDeclarator v : vde.getVariables()) {
+                            if (v.getNameAsString().equals(name)) {
+                                return v;
+                            }
+                        }
+                    }
+                }
             }
             return null;
         }

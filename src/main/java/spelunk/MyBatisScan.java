@@ -5,7 +5,6 @@ import java.io.InputStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -20,7 +19,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParser;
@@ -48,13 +46,14 @@ public final class MyBatisScan {
     private static final Set<String> STATEMENTS = Set.of("select", "insert", "update", "delete");
     private static final Set<String> DYNAMIC = Set.of(
             "if", "choose", "when", "otherwise", "where", "set", "trim", "foreach", "bind");
-    private static final Set<String> SKIP_DIRS = Set.of(".git", ".gradle", ".idea", "target", "build", "node_modules");
+    private static final Set<String> IBATIS_STATEMENTS =
+            Set.of("select", "insert", "update", "delete", "statement", "procedure");
     private static final Pattern PROPERTY = Pattern.compile("\\$\\{([^}]*)}");
 
     public static void scan(Path root, List<Analysis.Sql> sql, List<String> diagnostics) throws IOException {
         Path base = root.toAbsolutePath().normalize();
         List<Mapper> mappers = new ArrayList<>();
-        for (Path file : mapperCandidates(base)) {
+        for (Path file : mapperCandidates(base, diagnostics)) {
             String rel = relative(base, file);
             Node doc;
             try {
@@ -67,8 +66,16 @@ public final class MyBatisScan {
                 diagnostics.add("mybatis: " + rel + ":0: XML parse error: " + oneLine(e.getMessage()));
                 continue;
             }
+            if ("sqlMap".equals(doc.name)) {
+                long statements = doc.elements().stream().filter(e -> IBATIS_STATEMENTS.contains(e.name)).count();
+                String ns = doc.attrs.getOrDefault("namespace", "").trim();
+                diagnostics.add("mybatis: " + rel + ":" + doc.line + ": unsupported iBatis 2 <sqlMap"
+                        + (ns.isEmpty() ? "" : " namespace=\"" + ns + "\"") + ">; " + statements
+                        + " statement(s) not analyzed");
+                continue;
+            }
             if (!"mapper".equals(doc.name)) {
-                continue; // e.g. mybatis-config.xml with <mappers><mapper resource=.../>
+                continue; // e.g. mybatis-config.xml, sql-map-config.xml (<sqlMapConfig>)
             }
             String namespace = doc.attrs.getOrDefault("namespace", "").trim();
             if (namespace.isEmpty()) {
@@ -120,14 +127,20 @@ public final class MyBatisScan {
                 String text = normalize(r.out.toString());
 
                 Map<String, Set<String>> access = new LinkedHashMap<>();
-                Tables.extract(text, access);
+                Set<String> unsupported = new LinkedHashSet<>();
+                if ("CALLABLE".equalsIgnoreCase(child.attrs.getOrDefault("statementType", "").trim())) {
+                    unsupported.add("callable statement");
+                }
+                Tables.extract(text, access, unsupported, Tables.STATEMENT_VERBS);
                 for (String keySql : r.selectKeys) {
                     Map<String, Set<String>> keyAccess = new LinkedHashMap<>();
-                    Tables.extract(normalize(keySql), keyAccess);
+                    Tables.extract(normalize(keySql), keyAccess, unsupported, Tables.SELECT_KEY_VERBS);
                     keyAccess.keySet().forEach(t -> access.computeIfAbsent(t, k -> new LinkedHashSet<>()).add("READ"));
                 }
                 List<Analysis.TableAccess> tables = new ArrayList<>();
-                access.forEach((t, as) -> as.forEach(a -> tables.add(new Analysis.TableAccess(t, a))));
+                if (unsupported.isEmpty()) {
+                    access.forEach((t, as) -> as.forEach(a -> tables.add(new Analysis.TableAccess(t, a))));
+                }
 
                 if (!r.dynamicTags.isEmpty()) {
                     diagnostics.add("mybatis: " + where + ": dynamic SQL in " + qid + " <"
@@ -137,7 +150,11 @@ public final class MyBatisScan {
                     diagnostics.add("mybatis: " + where + ": string substitution ${...} in " + qid
                             + "; text may be incomplete");
                 }
-                if (tables.isEmpty()) {
+                if (!unsupported.isEmpty()) {
+                    // Conservative: a partial table set would look complete downstream, so none is reported.
+                    diagnostics.add("mybatis: " + where + ": unsupported SQL in " + qid + " ("
+                            + String.join(", ", unsupported) + "); tables withheld");
+                } else if (tables.isEmpty()) {
                     diagnostics.add("mybatis: " + where + ": no tables found in " + qid);
                 }
                 sql.add(new Analysis.Sql(qid, child.name.toUpperCase(Locale.ROOT), text,
@@ -148,32 +165,21 @@ public final class MyBatisScan {
 
     // ---------------------------------------------------------------- file discovery and parsing
 
-    private static List<Path> mapperCandidates(Path base) throws IOException {
+    private static List<Path> mapperCandidates(Path base, List<String> diagnostics) throws IOException {
         List<Path> out = new ArrayList<>();
-        try (Stream<Path> walk = Files.walk(base)) {
-            for (Path p : (Iterable<Path>) walk::iterator) {
-                if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)
-                        || !p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml")) {
-                    continue;
-                }
-                Path rel = base.relativize(p);
-                boolean skipped = false;
-                for (int i = 0; i < rel.getNameCount() - 1; i++) {
-                    if (SKIP_DIRS.contains(rel.getName(i).toString())) {
-                        skipped = true;
-                        break;
-                    }
-                }
-                if (skipped) {
-                    continue;
-                }
+        List<Path> files = SourceFiles.find(base,
+                file -> file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml"), diagnostics);
+        for (Path p : files) {
+            try {
                 String head = new String(Files.readAllBytes(p), StandardCharsets.ISO_8859_1);
-                if (head.contains("<mapper")) {
+                if (head.contains("<mapper") || head.contains("<sqlMap")) {
                     out.add(p);
                 }
+            } catch (IOException cause) {
+                diagnostics.add("mybatis: " + relative(base, p) + ": XML read error: "
+                        + cause.getClass().getSimpleName());
             }
         }
-        out.sort((a, b) -> relative(base, a).compareTo(relative(base, b)));
         return out;
     }
 
@@ -445,20 +451,73 @@ public final class MyBatisScan {
                 "GROUP", "ORDER", "HAVING", "LIMIT", "OFFSET", "UNION", "INTERSECT", "EXCEPT", "MINUS", "SET",
                 "VALUES", "SELECT", "FOR", "WITH", "AS", "STRAIGHT_JOIN", "FETCH", "WINDOW", "RETURNING");
 
+        /** Leading verbs whose table references this extractor models. */
+        static final Set<String> STATEMENT_VERBS = Set.of("SELECT", "INSERT", "UPDATE", "DELETE", "WITH", "(");
+        /** {@code <selectKey>} bodies may also be a bare {@code VALUES ...} expression. */
+        static final Set<String> SELECT_KEY_VERBS = Set.of("SELECT", "VALUES", "WITH", "(");
+        /** Functions whose argument syntax uses FROM without naming a table. */
+        private static final Set<String> FROM_FUNCTIONS = Set.of("EXTRACT", "TRIM");
+
         private Tables() {}
 
-        static void extract(String sqlText, Map<String, Set<String>> access) {
+        /**
+         * Adds table accesses to {@code access}. Constructs whose target set this token scanner cannot
+         * determine completely are added to {@code unsupported}; callers must then withhold the tables.
+         */
+        static void extract(String sqlText, Map<String, Set<String>> access, Set<String> unsupported,
+                            Set<String> verbs) {
             List<String> toks = tokenize(sqlText);
+            if (toks.isEmpty()) {
+                return;
+            }
+            for (int i = 0; i < toks.size(); i++) {
+                String k = toks.get(i).toUpperCase(Locale.ROOT);
+                String next = i + 1 < toks.size() ? toks.get(i + 1).toUpperCase(Locale.ROOT) : "";
+                String prev = i > 0 ? toks.get(i - 1) : ";";
+                boolean head = prev.equals(";");
+                if (k.equals("MERGE") && (head || next.equals("INTO"))) {
+                    unsupported.add("MERGE");
+                } else if (k.equals("REPLACE") && next.equals("INTO")) {
+                    unsupported.add("REPLACE INTO");
+                } else if (k.equals("INSERT") && (next.equals("ALL") || next.equals("FIRST"))) {
+                    unsupported.add("multi-table INSERT " + next);
+                } else if ((head || prev.equals("{"))
+                        && (k.equals("CALL") || k.equals("EXEC") || k.equals("EXECUTE"))) {
+                    unsupported.add("callable statement");
+                } else if (head && k.equals("{")) {
+                    if (!next.equals("CALL")) {
+                        unsupported.add("JDBC escape syntax");
+                    }
+                } else if (head && !k.equals(";") && !verbs.contains(k)) {
+                    // Every statement head (first token, or first after ';') must be a modeled verb.
+                    unsupported.add(k.equals("?") ? "statement starts with a parameter or substitution"
+                            : "unsupported SQL verb " + k);
+                }
+            }
             analyze(toks, 0, toks.size(), access);
         }
 
         private static void analyze(List<String> t, int from, int to, Map<String, Set<String>> access) {
+            // Token before each currently open '(' (function name, keyword, or punctuation).
+            Deque<String> open = new ArrayDeque<>();
             int i = from;
             while (i < to) {
                 String k = t.get(i).toUpperCase(Locale.ROOT);
                 switch (k) {
+                    case "(" -> {
+                        open.push(i > from ? t.get(i - 1).toUpperCase(Locale.ROOT) : "");
+                        i++;
+                    }
+                    case ")" -> {
+                        if (!open.isEmpty()) {
+                            open.pop();
+                        }
+                        i++;
+                    }
                     case "FROM" -> {
-                        if (i > from && t.get(i - 1).equalsIgnoreCase("DELETE")) {
+                        if (!open.isEmpty() && FROM_FUNCTIONS.contains(open.peek())) {
+                            i++; // EXTRACT(YEAR FROM col), TRIM(LEADING '0' FROM col)
+                        } else if (i > from && t.get(i - 1).equalsIgnoreCase("DELETE")) {
                             i = tableRef(t, i + 1, to, "WRITE", access);
                         } else {
                             i = tableList(t, i + 1, to, "READ", access);

@@ -250,4 +250,88 @@ class MyBatisScanTest {
         scan();
         assertEquals(first, diagnostics);
     }
+
+    @Test
+    void multiTargetDmlCallableAndUnknownVerbsWithholdTables() throws IOException {
+        write("Odd.xml", """
+                <mapper namespace="demo.Odd">
+                  <update id="merge">MERGE INTO ACCOUNT A USING PROFILE P ON (A.USERID = P.USERID)
+                    WHEN MATCHED THEN UPDATE SET A.EMAIL = P.EMAIL</update>
+                  <insert id="replace">REPLACE INTO CART (ID) VALUES (#{id})</insert>
+                  <insert id="insertAll">INSERT ALL INTO A (X) VALUES (1) INTO B (X) VALUES (2) SELECT * FROM DUAL</insert>
+                  <insert id="insertFirst">INSERT FIRST WHEN X > 0 THEN INTO A VALUES (X) SELECT X FROM SRC</insert>
+                  <select id="escape" statementType="CALLABLE">{call ORDER_PROC(#{id, mode=IN})}</select>
+                  <update id="callAttrOnly" statementType="CALLABLE">UPDATE ORDERS SET X = 1</update>
+                  <update id="exec">EXEC REFRESH_STATS</update>
+                  <update id="truncate">TRUNCATE TABLE CART</update>
+                  <update id="second">UPDATE ORDERS SET X = 1; CREATE TABLE T2 (X INT)</update>
+                  <update id="twoUpdates">UPDATE ORDERS SET X = 1; DELETE FROM CART;</update>
+                  <select id="subst">${rawSql}</select>
+                </mapper>
+                """);
+        scan();
+
+        for (String id : List.of("merge", "replace", "insertAll", "insertFirst", "escape", "callAttrOnly",
+                "exec", "truncate", "second", "subst")) {
+            assertEquals(List.of(), find("demo.Odd." + id).tables(), id);
+        }
+        assertEquals(List.of(write("ORDERS"), write("CART")), find("demo.Odd.twoUpdates").tables());
+        assertEquals(List.of(
+                "mybatis: Odd.xml:2: unsupported SQL in demo.Odd.merge (MERGE); tables withheld",
+                "mybatis: Odd.xml:4: unsupported SQL in demo.Odd.replace (REPLACE INTO); tables withheld",
+                "mybatis: Odd.xml:5: unsupported SQL in demo.Odd.insertAll (multi-table INSERT ALL); tables withheld",
+                "mybatis: Odd.xml:6: unsupported SQL in demo.Odd.insertFirst (multi-table INSERT FIRST);"
+                        + " tables withheld",
+                "mybatis: Odd.xml:7: unsupported SQL in demo.Odd.escape (callable statement); tables withheld",
+                "mybatis: Odd.xml:8: unsupported SQL in demo.Odd.callAttrOnly (callable statement); tables withheld",
+                "mybatis: Odd.xml:9: unsupported SQL in demo.Odd.exec (callable statement); tables withheld",
+                "mybatis: Odd.xml:10: unsupported SQL in demo.Odd.truncate (unsupported SQL verb TRUNCATE);"
+                        + " tables withheld",
+                "mybatis: Odd.xml:11: unsupported SQL in demo.Odd.second (unsupported SQL verb CREATE);"
+                        + " tables withheld",
+                "mybatis: Odd.xml:13: string substitution ${...} in demo.Odd.subst; text may be incomplete",
+                "mybatis: Odd.xml:13: unsupported SQL in demo.Odd.subst"
+                        + " (statement starts with a parameter or substitution); tables withheld"),
+                diagnostics);
+    }
+
+    @Test
+    void extractAndTrimFromAreNotTableReads() throws IOException {
+        write("Fn.xml", """
+                <mapper namespace="demo.Fn">
+                  <select id="q">
+                    SELECT EXTRACT(YEAR FROM O.ORDERDATE), TRIM(LEADING '0' FROM O.ZIP), TRIM(BOTH FROM NAME)
+                    FROM ORDERS O
+                    WHERE EXTRACT(MONTH FROM (SELECT MAX(D) FROM CALENDAR)) = 1
+                      AND O.ID IN (SELECT ORDERID FROM LINEITEM)
+                  </select>
+                </mapper>
+                """);
+        scan();
+
+        assertEquals(List.of(read("ORDERS"), read("CALENDAR"), read("LINEITEM")), find("demo.Fn.q").tables());
+        assertEquals(List.of(), diagnostics);
+    }
+
+    @Test
+    void ibatisSqlMapIsReportedNotAnalyzed() throws IOException {
+        write("ibatis/Account.xml", """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE sqlMap PUBLIC "-//ibatis.apache.org//DTD SQL Map 2.0//EN"
+                    "http://ibatis.invalid/dtd/sql-map-2.dtd">
+                <sqlMap namespace="Account">
+                  <select id="getAccount">SELECT * FROM ACCOUNT</select>
+                  <statement id="raw">DELETE FROM CART</statement>
+                  <procedure id="proc">{call P()}</procedure>
+                </sqlMap>
+                """);
+        write("ibatis/sql-map-config.xml", """
+                <sqlMapConfig><sqlMap resource="ibatis/Account.xml"/></sqlMapConfig>
+                """);
+        scan();
+
+        assertEquals(List.of(), sql);
+        assertEquals(List.of("mybatis: ibatis/Account.xml:4: unsupported iBatis 2 <sqlMap namespace=\"Account\">;"
+                + " 3 statement(s) not analyzed"), diagnostics);
+    }
 }

@@ -221,6 +221,44 @@ class JavaFlowTest {
     }
 
     @Test
+    void localReceiverFallbackUsesOnlyDeclarationsVisibleAtTheCallSite() throws IOException {
+        src("ScopeController", """
+                import java.util.List;
+                @org.springframework.stereotype.Controller
+                public class ScopeController {
+                  private GammaService svc;
+                  private AlphaService alpha;
+                  private BetaService beta;
+                  private List<BetaService> betas;
+
+                  public void run() {
+                    { AlphaService svc = alpha; svc.ping(); }
+                    { BetaService svc = beta; }
+                    svc.ping();
+                    svc.ping(); AlphaService svc = alpha;
+                    for (BetaService b : betas) { b.ping(); }
+                    BetaService first = beta, second = first; second.ping();
+                  }
+                }
+                """);
+        for (String name : List.of("AlphaService", "BetaService", "GammaService")) {
+            src(name, "@org.springframework.stereotype.Service\npublic class " + name
+                    + " { public void ping() { } }\n");
+        }
+        Result r = scan();
+        String caller = P + ".ScopeController#run()";
+        assertEquals(List.of(
+                caller + " -> " + P + ".AlphaService#ping() @11",
+                caller + " -> " + P + ".GammaService#ping() @13",
+                caller + " -> " + P + ".GammaService#ping() @14",
+                caller + " -> " + P + ".BetaService#ping() @15",
+                caller + " -> " + P + ".BetaService#ping() @16"),
+                r.calls().stream().map(c -> c.callerId() + " -> " + c.calleeId() + " @" + c.location().line())
+                        .toList());
+        assertEquals(List.of(), r.diagnostics());
+    }
+
+    @Test
     void reportsUnresolvedRelevantCallsButIgnoresLibraryAndDomainCalls() throws IOException {
         src("BrokenController", """
                 import org.springframework.stereotype.Controller;
