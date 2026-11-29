@@ -4,19 +4,45 @@ Spring MVC와 MyBatis 기반 Java 웹앱의 API 호출 흐름과 테이블 접�
 
 분석 대상은 선택한 루트의 소스입니다. 심볼릭 링크, 숨김 폴더, 빌드 결과 및 `src/test`는 제외합니다. 분석이 지원하는 SQL 범위를 벗어난 경우 진단을 남깁니다.
 
-## 빌드와 테스트
+## 빌드와 데모
 
-JDK 17 이상과 Gradle 8.14 이상이 필요합니다.
+JDK 17 이상이 필요합니다. Spring Boot 4.2.0 애플리케이션은 Gradle Wrapper로 빌드합니다.
 
 ```sh
-gradle test
+./gradlew test bootJar
+./gradlew demoScan
 ```
 
-공개 JPetStore 6.4.0을 수동으로 기록한 URL·HTTP 메서드 매핑 및 API→SQL 연결과 비교하려면 다음 명령을 실행합니다.
+`demoScan`은 공개 MyBatis JPetStore 6.4.0을 받아 분석 결과를 `build/spelunk.db`에 저장합니다. 다른 Java 저장소를 분석할 때는 `scan <소스 루트> --db <SQLite 파일>`을 사용합니다.
 
 ```sh
-git clone --depth 1 --branch jpetstore-6.4.0 https://github.com/mybatis/jpetstore-6.git demo/jpetstore-6.4.0
-SPELUNK_JPETSTORE="$PWD/demo/jpetstore-6.4.0" gradle test
+java -jar build/libs/spelunk.jar flow 'POST /order/new' --tree --db build/spelunk.db
+java -jar build/libs/spelunk.jar table ORDERSTATUS --db build/spelunk.db
+java -jar build/libs/spelunk.jar impact 'org.mybatis.jpetstore.mapper.OrderMapper.insertOrder' --db build/spelunk.db
+```
+
+## Claude Code에서 조회
+
+```sh
+claude mcp add --transport stdio spelunk -- java -jar "$PWD/build/libs/spelunk.jar" mcp --db "$PWD/build/spelunk.db"
+```
+
+| MCP 도구 | 용도 |
+| --- | --- |
+| `get_api_flow` | URL의 호출과 SQL, 파일·라인 근거 조회 |
+| `find_table_usage` | 테이블을 읽거나 쓰는 API 조회 |
+| `impact_of_change` | 메서드나 SQL ID를 사용하는 API 조회 |
+| `get_business_rules` | 규칙 상태 조회. 규칙 추출은 M3 범위입니다. |
+
+MCP는 도구 구현에 전달된 호출과 결과 수를 로컬 SQLite에 집계합니다. 호출 전에 SDK가 거부한 입력은 집계 대상에서 제외합니다. 호출자에는 `SPELUNK_USER` 환경변수 또는 실행 계정 이름이 표시되며, MCP 클라이언트 이름과 버전은 클라이언트가 제공하는 값입니다. `java -jar build/libs/spelunk.jar usage --db build/spelunk.db`에서 확인할 수 있습니다.
+
+## 공개 소스 기준 검증
+
+공개 JPetStore 6.4.0을 수동으로 기록한 URL·HTTP 메서드 매핑 및 API→SQL 연결과 비교합니다.
+
+```sh
+./gradlew fetchJpetstore
+SPELUNK_JPETSTORE="$PWD/demo/jpetstore-6.4.0" ./gradlew test
 ```
 
 비교에는 컨트롤러 메서드에서 정적으로 도달할 수 있는 SQL을 포함합니다. 리다이렉트, 뷰 렌더링, Spring 전역 어드바이스, 런타임 실행 횟수는 측정 범위 밖입니다. 기준 데이터는 [JPetStore 검증 자료](src/test/resources/jpetstore-6.4.0-routes-and-sql.tsv)에 있습니다.
