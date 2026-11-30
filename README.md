@@ -19,7 +19,7 @@ JDK 17 이상이 필요합니다. Spring Boot 4.2.0 애플리케이션은 Gradle
 java -jar build/libs/spelunk.jar web --spelunk.web.database=build/spelunk.db
 ```
 
-API를 선택하면 호출 흐름, 연결된 SQL, 읽고 쓰는 테이블과 저장된 규칙의 파일·줄 근거를 볼 수 있습니다. 테이블 이름, Java 메서드 또는 MyBatis SQL ID를 검색해 영향 범위를 확인할 수 있습니다. 팀 서버 운영과 설정은 [웹 배포 문서](docs/deployment.md)에 정리했습니다.
+API를 선택하면 호출 흐름, 연결된 SQL, 읽고 쓰는 테이블과 저장된 규칙의 파일·줄 근거를 볼 수 있습니다. 테이블 이름, Java 메서드 또는 MyBatis SQL ID를 검색해 영향 범위를 확인할 수 있습니다. 팀 서버에 여러 프로젝트의 분석 DB를 등록하면 브라우저에서 프로젝트를 전환할 수 있습니다. [웹 배포와 프로젝트 등록](docs/deployment.md#여러-프로젝트-등록)
 
 ## 운영 CLI
 

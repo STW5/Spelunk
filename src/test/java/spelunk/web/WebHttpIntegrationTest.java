@@ -26,6 +26,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import spelunk.analysis.Analysis;
+import spelunk.storage.Store;
 import spelunk.testing.AppFixture;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -75,11 +77,12 @@ class WebHttpIntegrationTest {
         }
     }
 
-    private static String start(String name, Path store) throws Exception {
+    private static String start(String name, Path store, String... options) throws Exception {
         Path err = work.resolve(name + "-err.txt");
         Path out = work.resolve(name + "-out.txt");
-        ProcessBuilder pb = new ProcessBuilder(AppFixture.command(
-                "web", "--server.port=0", "--spelunk.web.database=" + store))
+        List<String> args = new ArrayList<>(List.of("web", "--server.port=0", "--spelunk.web.database=" + store));
+        args.addAll(List.of(options));
+        ProcessBuilder pb = new ProcessBuilder(AppFixture.command(args.toArray(String[]::new)))
                 .directory(work.toFile())
                 .redirectError(err.toFile())
                 .redirectOutput(out.toFile());
@@ -210,6 +213,140 @@ class WebHttpIntegrationTest {
         HttpResponse<String> page = get(ready, "/");
         assertEquals(200, page.statusCode());
         assertTrue(page.headers().firstValue("Content-Type").orElse("").startsWith("text/html"), page.headers()::toString);
+    }
+
+    @Test
+    void catalogFallsBackToTheExistingDatabaseSetting() throws Exception {
+        JsonNode response = okJson(get(ready, "/api/projects"));
+        assertEquals("default", response.path("defaultProject").asString());
+        assertEquals(1, response.path("projects").size());
+        assertEquals("default", response.path("projects").get(0).path("id").asString());
+        assertEquals(okJson(get(ready, "/api/routes")), okJson(get(ready, "/api/routes?project=default")));
+    }
+
+    @Test
+    void projectSelectionKeepsTwoScansAndTheirRuleVerificationSeparate() throws Exception {
+        Path pets = verifiedProject(work.resolve("petshop"), "pet-shop", "pets", true);
+        Path billing = verifiedProject(writeBillingProject(), "billing", "ledger", false);
+        Path config = Files.writeString(work.resolve("projects.yaml"), """
+                spelunk:
+                  web:
+                    default-project: pet-shop
+                    projects:
+                      billing:
+                        name: Billing
+                        database: "%s"
+                      pet-shop:
+                        name: Pet Shop
+                        database: "%s"
+                      pending:
+                        name: Pending
+                        database: "%s"
+                """.formatted(billing, pets, work.resolve("not-created.db")));
+        String server = start("multi-project", work.resolve("ignore-single-db.db"),
+                "--spring.config.additional-location=" + config.toUri());
+        JsonNode catalog = okJson(get(server, "/api/projects"));
+        assertEquals(JSON.readTree("""
+                {
+                  "defaultProject": "pet-shop",
+                  "projects": [
+                    {"id": "billing", "name": "Billing"},
+                    {"id": "pending", "name": "Pending"},
+                    {"id": "pet-shop", "name": "Pet Shop"}
+                  ]
+                }
+                """), catalog);
+
+        String sameRoute = q("GET /pets");
+        JsonNode petRoutes = okJson(get(server, "/api/routes"));
+        JsonNode billingRoutes = okJson(get(server, "/api/routes?project=billing"));
+        assertEquals(petRoutes, okJson(get(server, "/api/routes?project=pet-shop")));
+        assertTrue(petRoutes.path("routes").toString().contains(CONTROLLER));
+        assertFalse(billingRoutes.path("routes").toString().contains(CONTROLLER));
+        assertTrue(billingRoutes.path("routes").toString().contains("demo.billing.BillingController"));
+
+        JsonNode petFlow = okJson(get(server, "/api/flow?project=pet-shop&url=" + sameRoute));
+        JsonNode billingFlow = okJson(get(server, "/api/flow?project=billing&url=" + sameRoute));
+        assertTrue(petFlow.path("flows").get(0).path("sql").toString().contains(MAPPER + ".findAll"));
+        assertTrue(billingFlow.path("flows").get(0).path("sql").toString().contains("demo.billing.BillingMapper.findAll"));
+        assertEquals(0, okJson(get(server, "/api/tables?project=billing&name=PET")).path("routes").asInt());
+        assertEquals(1, okJson(get(server, "/api/tables?project=billing&name=BILLING_LEDGER")).path("routes").asInt());
+        assertEquals(0, okJson(get(server, "/api/impact?project=pet-shop&target=demo.billing.BillingMapper.findAll"))
+                .path("affected").asInt());
+        assertEquals(1, okJson(get(server, "/api/impact?project=billing&target=demo.billing.BillingMapper.findAll"))
+                .path("affected").asInt());
+
+        JsonNode petRule = okJson(get(server, "/api/rules?project=pet-shop&url=" + sameRoute)).path("rules").get(0);
+        JsonNode billingRule = okJson(get(server, "/api/rules?project=billing&url=" + sameRoute)).path("rules").get(0);
+        assertEquals("pets", petRule.path("subject").asString());
+        assertEquals("verified", petRule.path("status").asString());
+        assertEquals("ledger", billingRule.path("subject").asString());
+        assertEquals("mismatched", billingRule.path("status").asString());
+        assertEquals("billing:behavior", billingRule.path("verification").get(0).path("suite").asString());
+
+        assertFalse(okJson(get(server, "/api/routes?project=pending")).path("ready").asBoolean());
+        errorJson(get(server, "/api/rules?project=pending&url=" + sameRoute), 503);
+        assertFalse(Files.exists(work.resolve("not-created.db")));
+        errorJson(get(server, "/api/routes?project=" + q(pets.toString())), 404);
+        errorJson(get(server, "/api/flow?project=unknown&url=" + sameRoute), 404);
+        errorJson(get(server, "/api/routes?project="), 404);
+    }
+
+    private static Path writeBillingProject() throws IOException {
+        Path root = Files.createDirectory(work.resolve("billing-project"));
+        Path java = Files.createDirectories(root.resolve("src/main/java/demo/billing"));
+        Files.writeString(java.resolve("BillingController.java"), """
+                package demo.billing;
+                import org.springframework.web.bind.annotation.GetMapping;
+                import org.springframework.web.bind.annotation.RestController;
+                import org.apache.ibatis.annotations.Mapper;
+                @RestController
+                public class BillingController {
+                    private final BillingMapper mapper;
+                    public BillingController(BillingMapper mapper) { this.mapper = mapper; }
+                    @GetMapping("/pets")
+                    public String ledger() { return mapper.findAll(); }
+                }
+                @Mapper
+                interface BillingMapper { String findAll(); }
+                """);
+        Path resources = Files.createDirectories(root.resolve("src/main/resources/demo/billing"));
+        Files.writeString(resources.resolve("BillingMapper.xml"), """
+                <mapper namespace="demo.billing.BillingMapper">
+                    <select id="findAll">SELECT ID FROM BILLING_LEDGER</select>
+                </mapper>
+                """);
+        return root;
+    }
+
+    private static Path verifiedProject(Path root, String id, String subject, boolean observed) throws Exception {
+        Path database = work.resolve(id + ".db");
+        assertRun(AppFixture.run(work, "scan", root.toString(), "--db", database.toString()));
+        Store store = new Store();
+        Analysis.Route route = store.load(database).routes().stream()
+                .filter(r -> r.path().equals("/pets")).findFirst().orElseThrow();
+        String digest = id + "-evidence";
+        String time = "2026-11-30T00:00:00Z";
+        var evidence = Map.of("file", route.location().file(), "line", route.location().line(),
+                "target", route.methodId(), "kind", "source");
+        var finding = Map.of("type", "output", "subject", subject, "condition", "", "outcome", "exists",
+                "evidence", List.of(evidence));
+        store.saveRules(database, store.scanId(database), route, JSON.writeValueAsString(Map.of(
+                "model", "fixture", "extractedAt", time, "sourceDigest", digest, "rules", List.of(finding))));
+        String suite = id + ":behavior";
+        Path mapping = Files.writeString(work.resolve(id + "-mapping.json"), JSON.writeValueAsString(Map.of(
+                "sourceDigest", digest, "extractedAt", time, "suite", suite, "checks", List.of(
+                        Map.of("ruleNumber", 1, "caseId", "example", "expected", Map.of("exists", true))))));
+        Path report = Files.writeString(work.resolve(id + "-observations.json"), JSON.writeValueAsString(Map.of(
+                "sourceDigest", digest, "suite", suite, "cases", List.of(
+                        Map.of("id", "example", "observed", Map.of("exists", observed))))));
+        assertRun(AppFixture.run(work, "verify-rules", "GET /pets", mapping.toString(), report.toString(),
+                "--db", database.toString()));
+        return database;
+    }
+
+    private static void assertRun(AppFixture.Run result) {
+        assertEquals(0, result.exit(), result.err());
     }
 
     // ---------------------------------------------------------------- missing / unreadable store
