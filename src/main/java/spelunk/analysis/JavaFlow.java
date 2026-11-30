@@ -141,7 +141,7 @@ public final class JavaFlow {
      * {@code text} is exactly that range, so a neighbor declared on the same line is excluded.
      */
     record MethodSource(String id, String file, int line, int column, int lastLine, int lastColumn,
-                        boolean hasBody, String text) {}
+                        boolean hasBody, String text) implements Analysis.SourceSymbol {}
 
     /**
      * Looks up the requested method IDs (as {@link #scan} writes them) among the same source files

@@ -95,6 +95,10 @@ public final class RuleSource {
     public static List<Snippet> collect(Path root, Queries.Flow flow) throws IOException {
         Objects.requireNonNull(root, "root");
         Set<String> methods = methodIds(flow);
+        if (Analysis.isPhpSymbol(flow.route().methodId())) {
+            Analysis.Report entry = new Analysis.Report(List.of(flow.route()), List.of(), List.of(), List.of());
+            return collect(flow, Analysis.scanWithSources(root, methods, entry).methodSources());
+        }
         return collect(flow, JavaFlow.methodSources(root, methods, new ArrayList<>()));
     }
 
@@ -126,7 +130,7 @@ public final class RuleSource {
         Objects.requireNonNull(flow, "flow");
         Analysis.Route route = Objects.requireNonNull(flow.route(), "flow.route");
         String routeMethod = route.methodId();
-        if (!Queries.isMethodId(routeMethod)) {
+        if (!Queries.isSourceSymbol(routeMethod)) {
             throw new IOException("route handler is not a method ID: " + routeMethod);
         }
         Set<String> methods = new LinkedHashSet<>();
@@ -135,10 +139,10 @@ public final class RuleSource {
             if (call == null) {
                 continue;
             }
-            if (Queries.isMethodId(call.callerId())) {
+            if (Queries.isSourceSymbol(call.callerId())) {
                 methods.add(call.callerId());
             }
-            if (Queries.isMethodId(call.calleeId())) {
+            if (Queries.isSourceSymbol(call.calleeId())) {
                 methods.add(call.calleeId());
             }
         }
@@ -152,7 +156,8 @@ public final class RuleSource {
      *
      * @throws IOException when the route handler is not a method ID or is absent from {@code sources}
      */
-    static List<Snippet> collect(Queries.Flow flow, Map<String, JavaFlow.MethodSource> sources) throws IOException {
+    static List<Snippet> collect(Queries.Flow flow, Map<String, ? extends Analysis.SourceSymbol> sources)
+            throws IOException {
         Objects.requireNonNull(sources, "sources");
         Set<String> methods = methodIds(flow);
         String routeMethod = flow.route().methodId();
@@ -162,7 +167,7 @@ public final class RuleSource {
 
         List<Snippet> out = new ArrayList<>();
         for (String id : methods) {
-            JavaFlow.MethodSource m = sources.get(id);
+            Analysis.SourceSymbol m = sources.get(id);
             if (m == null || !id.equals(m.id()) || (!m.hasBody() && !id.equals(routeMethod))) {
                 continue;
             }

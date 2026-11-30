@@ -21,9 +21,16 @@ jobs:
           java-version: '17'
       - name: Fetch the public JPetStore reference
         run: git clone --depth 1 --branch jpetstore-6.4.0 https://github.com/mybatis/jpetstore-6.git demo/jpetstore-6.4.0
+      - name: Check the PHP reference behavior
+        run: |
+          php -n -d extension=tokenizer -r 'exit(PHP_VERSION_ID >= 80100 && class_exists("PhpToken") ? 0 : 1);'
+          test "$(php -n examples/php-legacy/checkout.php 7)" = 105
+          test "$(php -n examples/php-legacy/checkout.php 0)" = -1
+          test "$(php -n examples/php-legacy/checkout.php -2)" = -1
       - name: Test and package
         env:
           SPELUNK_JPETSTORE: ${{ github.workspace }}/demo/jpetstore-6.4.0
+          SPELUNK_REQUIRE_PHP_TESTS: 'true'
         run: ./gradlew --no-daemon --console=plain test bootJar
 
   characterization:

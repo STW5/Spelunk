@@ -1,6 +1,6 @@
 # Spelunk
 
-팀 서버에 배포하는 레거시 Java 분석 웹 앱입니다. Spring MVC 경로 또는 운영자가 등록한 Java 메서드에서 시작해 호출 흐름과 MyBatis 테이블 접근을 추출합니다. TCP, 배치, 자체 메시지 처리 코드도 진입 메서드를 지정해 같은 브라우저 화면에서 분석 결과를 볼 수 있습니다. 결과에는 파일·줄 근거와 해결하지 못한 호출이나 동적 SQL의 진단이 포함됩니다.
+팀 서버에 배포하는 레거시 코드 분석 웹 앱입니다. Spring MVC 경로, 등록한 Java 메서드나 PHP 심볼에서 호출 흐름을 추출합니다. 결과를 브라우저에서 파일·줄 근거와 함께 조회합니다. 테이블 영향도는 MyBatis SQL 기준입니다.
 
 분석 대상은 선택한 루트의 소스입니다. 심볼릭 링크, 숨김 폴더, 빌드 결과 및 `src/test`는 제외합니다. 분석이 지원하는 SQL 범위를 벗어난 경우 진단을 남깁니다.
 
@@ -44,9 +44,22 @@ java -jar build/libs/spelunk.jar web --spelunk.web.database=build/tcp.db
 
 프로토콜별 분기에서 시작하고 싶다면 디스패처나 처리 메서드를 각각 등록합니다. 그래프는 소스에서 확인 가능한 Java 호출을 연결합니다. 리플렉션, 외부 설정 또는 런타임 상태로만 결정되는 실제 호출은 별도 관찰이 필요합니다. [진입점 설계 근거](docs/adr/0005-method-entries-and-model-api.md)
 
+### PHP 진입점 등록
+
+PHP 8.1 이상과 Tokenizer 확장이 필요한 선택 기능입니다. 스크립트는 `php:file:상대경로`, 함수는 `php:네임스페이스\함수`, 메서드는 `php:네임스페이스\클래스::메서드`로 등록합니다.
+
+```sh
+java -jar build/libs/spelunk.jar scan examples/php-legacy --db build/php.db \
+  --entry 'checkout=php:file:checkout.php' --entry 'quote=php:Legacy\quote'
+java -jar build/libs/spelunk.jar flow entry:checkout --tree --db build/php.db
+java -jar build/libs/spelunk.jar web --spelunk.web.database=build/php.db
+```
+
+정적으로 연결된 호출은 파일·줄을 제공하며 동적 호출은 진단에서 확인합니다. 분석 대상은 UTF-8로 저장된 `.php`와 `.inc` 파일입니다. 라이브러리 `vendor` 및 `tests` 디렉터리는 제외합니다. 실제 동작과의 비교 방법은 [분석 품질 검증](docs/analysis-quality.md)을 따릅니다.
+
 ## AI 기반 규칙 분석
 
-`analyze`는 진입점에서 도달하는 Java 메서드와 MyBatis SQL을 설정된 모델에 전달합니다. 기본 모델 연결은 기존 Claude Code CLI입니다. OpenAI 호환 API를 선택하려면 운영 환경에 키와 모델을 설정합니다. [모델 API 설정](docs/deployment.md#모델-api-설정)
+`analyze`는 선택한 흐름의 Java 또는 PHP 소스와 분석 진단을 설정된 모델에 전달합니다. Java 흐름에 연결된 MyBatis SQL도 함께 보냅니다. 기본 모델 연결은 Claude Code CLI입니다. [모델 API 설정](docs/deployment.md#모델-api-설정)
 
 ```sh
 SPELUNK_LLM_PROVIDER=openai-compatible \

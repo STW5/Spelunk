@@ -2,7 +2,7 @@
 
 | 구성 | 책임 | 구현 단계 |
 | --- | --- | --- |
-| 정적 분석 코어 | JavaParser와 JDK XML 파서로 HTTP 경로, 등록한 Java 진입점, 호출, MyBatis 문장, 테이블 접근과 근거 위치를 추출합니다. | M1 · W3 |
+| 정적 분석 코어 | JavaParser, JDK XML 파서, PHP Tokenizer로 언어별 진입점, 호출과 근거를 추출합니다. 테이블 분석은 MyBatis SQL에 적용합니다. | M1 · W3 · W4 |
 | 로컬 저장 | 분석 그래프와 호출 이력을 SQLite에 저장합니다. | M2 |
 | 실행 애플리케이션 | Spring Boot에서 웹과 운영 CLI·MCP 모드의 실행 수명주기와 설정을 관리합니다. | M2 · W1 |
 | 규칙 검증 | JUnit에서 수집한 관찰값과 규칙 기대값을 비교해 판정과 근거를 기록합니다. | M4 |
@@ -23,7 +23,7 @@
 | `spelunk.cli` | 인자 파싱, 명령 실행, CLI 출력 | `application`, 서버 시작 시 `mcp` |
 | `spelunk.mcp` | stdio 요청과 응답, MCP SDK 전송 | `application` |
 | `spelunk.application` | 스캔·조회·규칙 추출·사용량 처리, `RuleModel` 계약 | `analysis`, `storage` |
-| `spelunk.analysis` | Java·MyBatis 분석, 그래프 조회, 출처 근거 수집 | JDK, JavaParser |
+| `spelunk.analysis` | Java·MyBatis 및 PHP 분석, 공통 그래프 조회와 근거 수집 | JDK, JavaParser, PHP 선택 기능 |
 | `spelunk.storage` | 그래프·규칙·사용량의 SQLite 저장 | `analysis`의 결과 모델 |
 | `spelunk.llm` | Claude Code 프로세스 또는 OpenAI 호환 API 호출, 구조화된 응답 수신 | `application`의 `RuleModel` |
 
@@ -32,3 +32,5 @@
 ## 공개 검증 데이터
 
 공개 데모는 MyBatis JPetStore 6.4.0으로 고정합니다. URL과 SQL 연결은 직접 작성한 기준과 비교합니다. 규칙 추출, 특성화 테스트, 동치성 검증의 단계는 [PRD](../prd.md)를 따릅니다.
+
+PHP 진입점에서는 번들 도구가 소스 바이트를 PHP 토큰으로 해석하고 파일·줄과 선언 범위를 돌려줍니다. Java와 PHP가 공통 호출 그래프와 증거 검증을 사용합니다. [ADR 0006](adr/0006-php-source-analysis.md) · [분석 품질 검증](analysis-quality.md)

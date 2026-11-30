@@ -21,7 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
  * or 2 (usage).
  *
  * <pre>
- * spelunk scan &lt;root&gt;      [--db spelunk.db] [--entry name=JavaMethodId]  persist the graph
+ * spelunk scan &lt;root&gt;      [--db spelunk.db] [--entry name=SymbolId]  persist the graph
  * spelunk routes              [--db ...]          stored scan summary and route list
  * spelunk flow &lt;url&gt;        [--db ...] [--tree] get_api_flow
  * spelunk table &lt;name&gt;      [--db ...]          find_table_usage
@@ -44,7 +44,7 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
     static final String USAGE = String.join("\n",
             "usage: spelunk <command> [args] [--db <file>]",
             "  web [Spring options] start the HTTP dashboard",
-            "  scan <root>          analyze a Java/MyBatis source tree and persist the graph",
+            "  scan <root>          scan Java/MyBatis and registered PHP source entries",
             "  routes               stored scan summary and entry points",
             "  flow <selector> [--tree]  call flow, SQL and tables",
             "  table <name>         routes that read/write a table (find_table_usage)",
@@ -59,7 +59,7 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
             "  mcp                  run the MCP server on stdio",
             "options:",
             "  --db <file>          SQLite store (default: " + DEFAULT_DB + ")",
-            "  --entry <alias=JavaMethodId>  register a Java entry on scan; repeat for more entries",
+            "  --entry <alias=SymbolId>  register a Java method, php:<callable>, or php:file:<relative-path>",
             "                       use entry:<alias> as its selector, or an HTTP method and path");
 
     private final SpelunkService service;
@@ -99,12 +99,12 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
                 db = Path.of(a.substring("--db=".length()));
             } else if (a.equals("--entry") || a.startsWith("--entry=")) {
                 if (a.equals("--entry") && (i + 1 >= argv.length || argv[i + 1].startsWith("--"))) {
-                    return usage(err, "--entry needs alias=JavaMethodId");
+                    return usage(err, "--entry needs alias=SymbolId");
                 }
                 String registration = a.equals("--entry") ? argv[++i] : a.substring("--entry=".length());
                 int separator = registration.indexOf('=');
                 if (separator <= 0 || separator == registration.length() - 1) {
-                    return usage(err, "--entry needs alias=JavaMethodId");
+                    return usage(err, "--entry needs alias=SymbolId");
                 }
                 String alias = registration.substring(0, separator).strip();
                 if (entries.putIfAbsent(alias, registration.substring(separator + 1).strip()) != null) {

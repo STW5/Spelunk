@@ -79,8 +79,8 @@ public class McpStdioServer {
                 .serverInfo(ApplicationInfo.NAME, ApplicationInfo.VERSION)
                 .jsonMapper(mapper)
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
-                .instructions("Spelunk answers questions about legacy Java code starting at an HTTP route"
-                        + " or registered Java method. Every result carries"
+                .instructions("Spelunk answers questions about legacy code starting at an HTTP route"
+                        + " or registered Java or PHP symbol. Every result carries"
                         + " file:line evidence relative to the analyzed root, or a MyBatis statement ID."
                         + " Stored business rules are extracted from source; each rule's status is extracted"
                         + " (not yet checked), verified or mismatched against recorded characterization observations.")
@@ -94,9 +94,9 @@ public class McpStdioServer {
     List<McpServerFeatures.SyncToolSpecification> toolSpecs(Path db, PrintStream log) {
         List<McpServerFeatures.SyncToolSpecification> specs = new ArrayList<>();
         specs.add(spec(GET_API_FLOW, "Entry point call flow",
-                "Call tree, calls, MyBatis SQL and tables for an HTTP route or registered Java method."
+                "Call tree, calls, MyBatis SQL and tables for an HTTP route or registered source symbol."
                         + " Accepts HTTP method prefixes, absolute URLs and Stripes-style query variants.",
-                "url", "HTTP path, e.g. GET /account, or a method selector such as entry:tcp-quote",
+                "url", "HTTP path, e.g. GET /account, or a selector such as entry:tcp-quote",
                 db, log, service::apiFlow));
         specs.add(spec(FIND_TABLE_USAGE, "Table usage",
                 "Routes whose call flow reads or writes a table, with the SQL ID, operation and READ/WRITE access.",

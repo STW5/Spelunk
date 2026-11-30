@@ -121,6 +121,9 @@ public class SpelunkService {
             for (Analysis.Call c : f.calls()) {
                 calls.add(call(c));
                 addIfPresent(evidenceIds, c.callerId());
+                if (Queries.isSourceSymbol(c.calleeId())) {
+                    addIfPresent(evidenceIds, c.calleeId());
+                }
             }
             m.put("calls", calls);
             List<Object> sql = new ArrayList<>();
@@ -368,6 +371,9 @@ public class SpelunkService {
         if (r.methodEntry()) {
             m.put("kind", "method");
             m.put("selector", r.path());
+            if (Analysis.isPhpSymbol(r.methodId())) {
+                m.put("language", "php");
+            }
         } else {
             m.put("httpMethod", r.httpMethod());
         }
@@ -420,7 +426,9 @@ public class SpelunkService {
         }
         List<String> lines = new ArrayList<>();
         String root = flow.route().methodId();
-        lines.add(flow.route().httpMethod() + " " + flow.route().path() + " -> " + root
+        String entry = flow.route().methodEntry() ? flow.route().path()
+                : flow.route().httpMethod() + " " + flow.route().path();
+        lines.add(entry + " -> " + root
                 + " (" + at(flow.route().location()) + ")");
         Set<String> expanded = new HashSet<>();
         if (root != null) {
@@ -442,7 +450,7 @@ public class SpelunkService {
                 lines.add(indent + sqlLine(direct) + " (call at " + at(c.location()) + ")");
                 continue;
             }
-            boolean resolved = Queries.isMethodId(callee);
+            boolean resolved = Queries.isSourceSymbol(callee);
             boolean first = resolved && expanded.add(callee);
             String suffix = !resolved ? " [unresolved]" : first ? "" : " [already shown]";
             lines.add(indent + callee + " (" + at(c.location()) + ")" + suffix);

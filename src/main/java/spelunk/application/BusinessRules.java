@@ -94,7 +94,7 @@ final class BusinessRules {
     static Extraction extract(RuleModel model, JsonMapper json, Analysis.Route route,
                               List<RuleSource.Snippet> sources, List<String> warnings) throws IOException {
         String prompt = """
-                Extract observable business rules for this Java entry point from the supplied evidence only.
+                Extract observable business rules for this entry point from the supplied evidence only.
                 Include distinct inputs, outputs, branch outcomes, state changes and exceptions visible in scope.
                 Use an empty condition for unconditional rules. Cite at least one sourceId and physical file line
                 per rule. Each sourceId is the snippet's key. For kind "source", the first physical line is
@@ -109,7 +109,7 @@ final class BusinessRules {
                 """;
         if (route.methodEntry()) {
             prompt += """
-                    Start with the registered Java method. Where present in the evidence, identify explicit
+                    Start with the registered source symbol. Where present in the evidence, identify explicit
                     message fields or command codes, dispatch conditions, responses and failure handling.
                     Do not assume the transport, message format, or runtime implementations from the entry alias.
                     """;
