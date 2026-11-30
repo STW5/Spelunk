@@ -32,8 +32,7 @@
   };
 
   const state = {
-    // "pending" until GET projects answers; "ready" with a catalog; "legacy" for a server
-    // without the projects endpoint (requests then carry no project parameter).
+    // "pending" until GET projects answers; "ready" with a catalog.
     catalog: "pending",
     projects: [],
     defaultProject: null,
@@ -42,7 +41,7 @@
     routesController: null,
     routes: [],
     visible: [],
-    selected: null, // route key "METHOD path"
+    selected: null, // entry selector and handler
     tab: "flow",
     seq: 0, // bumps on every route selection; stale responses are dropped
     lookupSeq: 0,
@@ -71,9 +70,10 @@
     return el;
   }
 
-  // routeKey is the API url sent to the server; routeId also carries the handler so
-  // duplicate METHOD+path rows with different handlers stay distinct in the list.
-  const routeKey = (r) => `${r.httpMethod} ${r.path}`;
+  // routeKey is the selector sent to the server. The handler keeps duplicate HTTP
+  // method and path rows distinct in the list.
+  const routeKey = (r) => r.selector ?? `${r.httpMethod} ${r.path}`;
+  const routeMethod = (r) => r.kind === "method" ? "Java" : (r.httpMethod || "?").toUpperCase();
   const routeId = (r) => `${routeKey(r)}\t${r.handler || ""}`;
 
   function findRoute(key, handler) {
@@ -83,7 +83,7 @@
 
   function variantHead(r, selected) {
     return h("h2", { class: "variant-head" },
-      methodBadge(r.httpMethod),
+      methodBadge(r),
       h("span", { class: "mono", text: r.path }),
       h("span", { class: "mono handler", text: r.handler || "핸들러 미확인" }),
       selected ? h("span", { class: "selected-tag", text: "선택됨" }) : null);
@@ -96,8 +96,8 @@
     return String(at);
   }
 
-  function methodBadge(method) {
-    const m = (method || "?").toUpperCase();
+  function methodBadge(route) {
+    const m = routeMethod(route);
     return h("span", { class: "method", dataset: { method: m }, text: m });
   }
 
@@ -274,7 +274,7 @@
 
     els.list.replaceChildren();
     els.count.textContent = "";
-    setState(els.routesState, "loading", "라우트 목록을 불러오는 중…");
+    setState(els.routesState, "loading", "진입점 목록을 불러오는 중…");
     els.snapshot.dataset.tone = "";
     els.snapshot.textContent = "분석 결과 확인 중…";
     let body;
@@ -283,7 +283,7 @@
     } catch (e) {
       if (!fresh() || e.name === "AbortError") return;
       state.routesLoading = false;
-      setState(els.routesState, "error", `라우트를 불러오지 못했습니다. ${e.message}`, retry);
+      setState(els.routesState, "error", `진입점을 불러오지 못했습니다. ${e.message}`, retry);
       els.snapshot.dataset.tone = "error";
       els.snapshot.textContent = "서버 응답 오류";
       return;
@@ -298,18 +298,18 @@
         "저장된 분석 결과가 없습니다. scan 명령으로 소스를 분석한 뒤 웹 서버에 SQLite 파일을 연결하세요.", retry);
       els.snapshot.dataset.tone = "warn";
       els.snapshot.textContent = "분석 결과 없음";
-      showEmpty("분석 결과가 준비되면 API를 선택할 수 있습니다.");
+      showEmpty("분석 결과가 준비되면 진입점을 선택할 수 있습니다.");
       return;
     }
     state.routes = routes.slice().sort((a, b) =>
-      String(a.path).localeCompare(String(b.path)) || String(a.httpMethod).localeCompare(String(b.httpMethod)));
+      String(a.path).localeCompare(String(b.path)) || routeMethod(a).localeCompare(routeMethod(b)));
     setState(els.routesState, null);
     els.snapshot.dataset.tone = "ok";
-    els.snapshot.textContent = `라우트 ${state.routes.length}개 분석됨`;
+    els.snapshot.textContent = `진입점 ${state.routes.length}개`;
 
     if (state.routes.length === 0) {
-      setState(els.routesState, "warn", "분석 결과에 추출된 API 라우트가 없습니다.");
-      showEmpty("표시할 API가 없습니다.");
+      setState(els.routesState, "warn", "분석 결과에 진입점이 없습니다.");
+      showEmpty("표시할 진입점이 없습니다.");
       return;
     }
     renderRouteList();
@@ -373,7 +373,7 @@
     els.impactTarget.value = "";
     panelBody("lookup").replaceChildren();
     setState(panelState("lookup"), null);
-    showEmpty("왼쪽 목록에서 API를 선택하세요.");
+    showEmpty("왼쪽 목록에서 진입점을 선택하세요.");
   }
 
   // fromHash: the hash already names this project (and maybe a route), so it is left alone
@@ -421,7 +421,7 @@
       setState(els.routesState, "warn", "서버에 등록된 프로젝트가 없습니다. 웹 서버의 프로젝트 설정을 확인하세요.", loadCatalog);
       els.snapshot.dataset.tone = "warn";
       els.snapshot.textContent = "프로젝트 없음";
-      showEmpty("프로젝트가 등록되면 API를 선택할 수 있습니다.");
+      showEmpty("프로젝트가 등록되면 진입점을 선택할 수 있습니다.");
       return;
     }
     const want = readHash();
@@ -435,7 +435,7 @@
 
   function matches(route, terms) {
     if (terms.length === 0) return true;
-    const hay = `${route.httpMethod} ${route.path} ${route.handler || ""}`.toLowerCase();
+    const hay = `${routeMethod(route)} ${route.path} ${route.handler || ""}`.toLowerCase();
     return terms.every((t) => hay.includes(t));
   }
 
@@ -456,13 +456,13 @@
           "aria-current": key === state.selected ? "true" : "false",
           title: r.handler || routeKey(r),
         },
-        methodBadge(r.httpMethod),
+        methodBadge(r),
         h("span", { class: "route-path", text: r.path }),
         h("span", { class: "route-handler", text: shortHandler(r.handler) || "핸들러 미확인" })));
     });
     els.list.replaceChildren(...items);
     if (state.routes.length && state.visible.length === 0) {
-      setState(els.routesState, "warn", `"${els.search.value.trim()}"와 일치하는 라우트가 없습니다.`);
+      setState(els.routesState, "warn", `"${els.search.value.trim()}"와 일치하는 진입점이 없습니다.`);
     } else if (state.routes.length) {
       setState(els.routesState, null);
     }
@@ -542,7 +542,7 @@
 
     els.empty.hidden = true;
     els.head.hidden = false;
-    const m = (route.httpMethod || "?").toUpperCase();
+    const m = routeMethod(route);
     els.method.textContent = m;
     els.method.dataset.method = m;
     els.path.textContent = route.path;
@@ -613,7 +613,7 @@
     const sqlBody = panelBody("sql");
 
     if (flows.length === 0) {
-      const msg = "이 API와 일치하는 흐름이 분석 결과에 없습니다. 재스캔 후 다시 시도하세요.";
+      const msg = "이 진입점의 호출 흐름을 찾을 수 없습니다. 재스캔 후 다시 시도하세요.";
       setState(panelState("flow"), "warn", msg, retry);
       setState(panelState("sql"), "warn", msg, retry);
       return;
@@ -623,7 +623,7 @@
 
     if (flows.length > 1) {
       els.variants.hidden = false;
-      els.variants.textContent = `요청 ${routeKey(route)}에 일치하는 라우트 ${flows.length}개를 모두 표시합니다. 선택한 핸들러가 맨 앞에 옵니다.`;
+      els.variants.textContent = `요청 ${routeKey(route)}에 일치하는 진입점 ${flows.length}개를 표시합니다.`;
     }
 
     let sqlCount = 0;
@@ -711,8 +711,8 @@
   const RULE_STATUS = {
     extracted: null,
     partially_extracted: ["warn", "일치한 핸들러 중 일부만 규칙이 저장되어 있습니다."],
-    not_extracted: ["warn", "이 API에 저장된 규칙이 없습니다. CLI에서 extract-rules로 추출하면 여기에 표시됩니다."],
-    no_match: ["warn", "이 API와 일치하는 라우트가 분석 결과에 없습니다."],
+    not_extracted: ["warn", "저장된 규칙이 없습니다. CLI의 analyze 명령으로 분석 결과를 저장하세요."],
+    no_match: ["warn", "이 진입점과 일치하는 분석 결과가 없습니다."],
   };
 
   function renderRules(body, retry) {
@@ -886,7 +886,7 @@
   function routeLink(r) {
     const key = routeKey(r);
     const target = findRoute(key, r.handler || "");
-    const label = [methodBadge(r.httpMethod), " ", h("span", { class: "mono", text: r.path })];
+    const label = [methodBadge(r), " ", h("span", { class: "mono", text: r.path })];
     if (!target) return h("span", null, label);
     return h("button", {
       type: "button", class: "link", title: `${key} 선택`,
@@ -898,14 +898,14 @@
     const usages = Array.isArray(body.usages) ? body.usages : [];
     const out = panelBody("lookup");
     if (usages.length === 0) {
-      setState(panelState("lookup"), "warn", `${name} 테이블을 사용하는 API가 없습니다. 테이블 이름을 확인하세요.`);
+      setState(panelState("lookup"), "warn", `${name} 테이블을 사용하는 진입점이 없습니다. 테이블 이름을 확인하세요.`);
       return;
     }
-    out.append(block(`테이블 ${name}`, `API ${body.routes ?? "?"}개 · 사용 ${usages.length}건`,
+    out.append(block(`테이블 ${name}`, `진입점 ${body.routes ?? "?"}개 · 사용 ${usages.length}건`,
       h("div", { class: "table-wrap" },
         h("table", { class: "grid" },
           h("thead", null, h("tr", null,
-            h("th", { text: "API" }), h("th", { text: "테이블" }), h("th", { text: "접근" }),
+            h("th", { text: "진입점" }), h("th", { text: "테이블" }), h("th", { text: "접근" }),
             h("th", { text: "연산" }), h("th", { text: "SQL ID" }), h("th", { text: "SQL 위치" }))),
           h("tbody", null, usages.map((u) => h("tr", null,
             h("td", null, u.route ? routeLink(u.route) : "?"),
@@ -921,13 +921,13 @@
     const out = panelBody("lookup");
     if (routes.length === 0) {
       setState(panelState("lookup"), "warn",
-        `${target}에 도달하는 API가 없습니다. 메서드 ID(pkg.Type#name(T1,T2)) 또는 SQL ID인지 확인하세요.`);
+        `${target}에 도달하는 진입점이 없습니다. 메서드 ID(pkg.Type#name(T1,T2)) 또는 SQL ID인지 확인하세요.`);
       return;
     }
-    out.append(block(`변경 영향 · ${target}`, `영향 API ${body.affected ?? routes.length}개`,
+    out.append(block(`변경 영향 · ${target}`, `영향 진입점 ${body.affected ?? routes.length}개`,
       h("div", { class: "table-wrap" },
         h("table", { class: "grid" },
-          h("thead", null, h("tr", null, h("th", { text: "API" }), h("th", { text: "핸들러" }), h("th", { text: "선언 위치" }))),
+          h("thead", null, h("tr", null, h("th", { text: "진입점" }), h("th", { text: "핸들러" }), h("th", { text: "선언 위치" }))),
           h("tbody", null, routes.map((r) => h("tr", null,
             h("td", null, routeLink(r)),
             h("td", { class: "mono", text: r.handler || "" }),

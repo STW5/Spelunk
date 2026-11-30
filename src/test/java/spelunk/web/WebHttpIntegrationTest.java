@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static spelunk.testing.AppFixture.CONTROLLER;
 import static spelunk.testing.AppFixture.MAPPER;
 
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -20,6 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
@@ -213,6 +217,76 @@ class WebHttpIntegrationTest {
         HttpResponse<String> page = get(ready, "/");
         assertEquals(200, page.statusCode());
         assertTrue(page.headers().firstValue("Content-Type").orElse("").startsWith("text/html"), page.headers()::toString);
+    }
+
+    @Test
+    void tcpEntryRoundTripsThroughTheModelApiAndDashboard() throws Exception {
+        String selector = "entry:tcp-quote";
+        Path source = Path.of("examples/tcp-legacy").toAbsolutePath();
+        Path database = work.resolve("tcp.db");
+        assertRun(AppFixture.run(work, Map.of("SPELUNK_LLM_PROVIDER", "openai-compatible",
+                        "SPELUNK_LLM_MODEL", "", "SPELUNK_LLM_API_KEY", ""),
+                "scan", source.toString(), "--db", database.toString(),
+                "--entry", "tcp-quote=example.legacy.LegacyListener#readRequest(java.net.Socket)"));
+        String server = start("tcp", database);
+        JsonNode entries = okJson(get(server, "/api/routes")).path("routes");
+        assertEquals(1, entries.size());
+        JsonNode entry = entries.get(0);
+        assertEquals("method", entry.path("kind").asString());
+        assertEquals(selector, entry.path("selector").asString());
+        assertFalse(entry.has("httpMethod"));
+        String flowQuery = "/api/flow?url=" + q(selector);
+        JsonNode flow = okJson(get(server, flowQuery)).path("flows").get(0);
+        String calls = flow.path("calls").toString();
+        assertTrue(calls.contains("LegacyListener#dispatch(int,int)"), calls);
+        assertTrue(calls.contains("QuoteCalculator#total(int)"), calls);
+
+        String rulesQuery = "/api/rules?url=" + q(selector);
+        assertEquals("not_extracted", okJson(get(server, rulesQuery)).path("status").asString());
+        AtomicReference<JsonNode> modelRequest = new AtomicReference<>();
+        AtomicBoolean invalidCitation = new AtomicBoolean();
+        HttpServer model = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        model.createContext("/v1/chat/completions", exchange -> {
+            try (exchange) {
+                modelRequest.set(JSON.readTree(exchange.getRequestBody()));
+                var finding = Map.of("type", "branch", "subject", "command", "condition", "command == 0x21",
+                        "outcome", "calculate a quote", "evidence",
+                        List.of(Map.of("sourceId", "E2", "line", invalidCitation.get() ? 9999 : 21)));
+                String content = JSON.writeValueAsString(Map.of("rules", List.of(finding)));
+                byte[] response = JSON.writeValueAsBytes(Map.of("choices", List.of(
+                        Map.of("finish_reason", "stop", "message", Map.of("content", content)))));
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        model.start();
+        try {
+            var env = Map.of("SPELUNK_LLM_PROVIDER", "openai-compatible", "SPELUNK_LLM_MODEL", "fixture-model",
+                    "SPELUNK_LLM_API_KEY", "fixture-token",
+                    "SPELUNK_LLM_ENDPOINT", "http://127.0.0.1:" + model.getAddress().getPort() + "/v1/chat/completions");
+            assertRun(AppFixture.run(work, env, "analyze", selector, "--db", database.toString()));
+            JsonNode request = modelRequest.get();
+            assertEquals("fixture-model", request.path("model").asString());
+            String messages = request.path("messages").toString();
+            assertTrue(messages.contains("readUnsignedByte") && messages.contains("command == 0x21")
+                    && messages.contains("units * 15"), messages);
+            JsonNode saved = okJson(get(server, rulesQuery));
+            assertEquals("openai-compatible:fixture-model", saved.path("extractions").get(0).path("model").asString());
+            JsonNode finding = saved.path("rules").get(0);
+            assertEquals("extracted", finding.path("status").asString());
+            JsonNode evidence = finding.path("evidence").get(0);
+            assertEquals("LegacyListener.java", evidence.path("file").asString());
+            assertEquals(21, evidence.path("line").asInt());
+
+            invalidCitation.set(true);
+            AppFixture.Run rejected = AppFixture.run(work, env, "analyze", selector, "--db", database.toString());
+            assertEquals(1, rejected.exit(), rejected.err());
+            assertTrue(rejected.err().contains("evidence points outside the submitted source"), rejected.err());
+            assertEquals(saved, okJson(get(server, rulesQuery)));
+        } finally {
+            model.stop(0);
+        }
     }
 
     @Test

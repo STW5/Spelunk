@@ -4,16 +4,27 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 public final class Analysis {
     private Analysis() {}
 
+    public static final String METHOD_ENTRY = "METHOD";
+    public static final String ENTRY_PREFIX = "entry:";
+    private static final Pattern ENTRY_ALIAS = Pattern.compile("[a-z0-9][a-z0-9._-]{0,79}");
+
     public record Location(String file, int line) {}
 
-    public record Route(String httpMethod, String path, String methodId, Location location) {}
+    public record Route(String httpMethod, String path, String methodId, Location location) {
+        public boolean methodEntry() {
+            return METHOD_ENTRY.equals(httpMethod) && path != null && path.startsWith(ENTRY_PREFIX);
+        }
+    }
 
     public record Call(String callerId, String calleeId, Location location) {}
 
@@ -37,17 +48,37 @@ public final class Analysis {
     record RuleSnapshot(Report report, Map<String, JavaFlow.MethodSource> methodSources) {}
 
     public static Report scan(Path root) throws IOException {
-        return scan(root, null).report();
+        return scan(root, Map.of());
     }
 
-    static RuleSnapshot scanWithSources(Path root, Set<String> methods) throws IOException {
-        return scan(root, Set.copyOf(methods));
+    /** Includes registered Java methods as entry points alongside any HTTP routes in the source tree. */
+    public static Report scan(Path root, Map<String, String> entries) throws IOException {
+        return scan(root, null, entries).report();
     }
 
-    private static RuleSnapshot scan(Path root, Set<String> methods) throws IOException {
+    static RuleSnapshot scanWithSources(Path root, Set<String> methods, Report previousScan) throws IOException {
+        Map<String, String> entries = new LinkedHashMap<>();
+        for (Route route : previousScan.routes()) {
+            if (route.methodEntry()) {
+                entries.put(route.path().substring(ENTRY_PREFIX.length()), route.methodId());
+            }
+        }
+        return scan(root, Set.copyOf(methods), entries);
+    }
+
+    private static RuleSnapshot scan(Path root, Set<String> methods, Map<String, String> entries) throws IOException {
         Path sourceRoot = root.toAbsolutePath().normalize();
         if (!Files.isDirectory(sourceRoot)) {
             throw new IOException("Source root is not a directory: " + sourceRoot);
+        }
+        Map<String, String> orderedEntries = new TreeMap<>();
+        for (Map.Entry<String, String> entry : entries.entrySet()) {
+            String alias = entry.getKey();
+            if (alias == null || !ENTRY_ALIAS.matcher(alias).matches()) {
+                throw new IOException("invalid entry alias. Use 1 to 80 lowercase letters, digits, dots, underscores "
+                        + "or hyphens, beginning with a letter or digit");
+            }
+            orderedEntries.put(alias, entry.getValue());
         }
 
         List<Route> routes = new ArrayList<>();
@@ -56,9 +87,9 @@ public final class Analysis {
         List<String> diagnostics = new ArrayList<>();
         Map<String, JavaFlow.MethodSource> methodSources = Map.of();
         if (methods == null) {
-            JavaFlow.scan(sourceRoot, routes, calls, diagnostics);
+            JavaFlow.scan(sourceRoot, routes, calls, diagnostics, orderedEntries);
         } else {
-            methodSources = JavaFlow.scanWithSources(sourceRoot, routes, calls, diagnostics, methods);
+            methodSources = JavaFlow.scanWithSources(sourceRoot, routes, calls, diagnostics, methods, orderedEntries);
         }
         MyBatisScan.scan(sourceRoot, sql, diagnostics);
         return new RuleSnapshot(new Report(routes, calls, sql, diagnostics), methodSources);

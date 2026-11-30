@@ -79,8 +79,8 @@ public class McpStdioServer {
                 .serverInfo(ApplicationInfo.NAME, ApplicationInfo.VERSION)
                 .jsonMapper(mapper)
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
-                .instructions("Spelunk answers questions about a statically analyzed legacy Java web app"
-                        + " (Controller -> Service -> DAO/Mapper -> MyBatis SQL -> tables). Every result carries"
+                .instructions("Spelunk answers questions about legacy Java code starting at an HTTP route"
+                        + " or registered Java method. Every result carries"
                         + " file:line evidence relative to the analyzed root, or a MyBatis statement ID."
                         + " Stored business rules are extracted from source; each rule's status is extracted"
                         + " (not yet checked), verified or mismatched against recorded characterization observations.")
@@ -93,21 +93,21 @@ public class McpStdioServer {
 
     List<McpServerFeatures.SyncToolSpecification> toolSpecs(Path db, PrintStream log) {
         List<McpServerFeatures.SyncToolSpecification> specs = new ArrayList<>();
-        specs.add(spec(GET_API_FLOW, "API call flow",
-                "Call tree, calls, MyBatis SQL and tables for the route(s) matching a URL path. Accepts an optional"
-                        + " HTTP method prefix (\"POST /orders\"), absolute URLs and Stripes-style query variants.",
-                "url", "URL path, e.g. /actions/Catalog.action?viewProduct or GET /account",
+        specs.add(spec(GET_API_FLOW, "Entry point call flow",
+                "Call tree, calls, MyBatis SQL and tables for an HTTP route or registered Java method."
+                        + " Accepts HTTP method prefixes, absolute URLs and Stripes-style query variants.",
+                "url", "HTTP path, e.g. GET /account, or a method selector such as entry:tcp-quote",
                 db, log, service::apiFlow));
         specs.add(spec(FIND_TABLE_USAGE, "Table usage",
                 "Routes whose call flow reads or writes a table, with the SQL ID, operation and READ/WRITE access.",
                 "table", "Table name, case-insensitive, optionally schema-qualified, e.g. ACCOUNT",
                 db, log, service::tableUsage));
         specs.add(spec(GET_BUSINESS_RULES, "Business rules",
-                "Read stored business rules and source evidence for a URL. Each rule carries ruleNumber, a"
+                "Read stored business rules and source evidence for an entry point. Each rule carries ruleNumber, a"
                         + " status (extracted, verified or mismatched) and, for checked rules, the expected and"
                         + " observed characterization values. Returns not_extracted if no rules are saved for the"
                         + " matching scan. This lookup is read-only and does not invoke a model.",
-                "url", "URL path of the API",
+                "url", "HTTP route or entry:<alias>",
                 db, log, service::businessRules));
         specs.add(spec(IMPACT_OF_CHANGE, "Impact of change",
                 "Routes that can transitively reach a method or MyBatis statement. Accepts a method ID"

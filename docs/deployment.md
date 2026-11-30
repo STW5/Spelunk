@@ -62,6 +62,21 @@ java -jar /srv/spelunk/spelunk.jar web   --spring.config.additional-location=fil
 
 웹 연결이 승인된 사용자는 등록된 프로젝트를 조회할 수 있습니다. 팀 내에서 공유가 허용된 프로젝트를 같은 서버 설정에 등록합니다. 프로젝트를 수정하거나 추가하면 서버를 재시작합니다.
 
+## 모델 API 설정
+
+모델 설정은 `analyze`를 실행하는 운영 CLI에 주입합니다. 웹에는 분석 결과를 저장한 SQLite 파일을 등록합니다. 외부 API에 보내는 범위는 선택한 진입점에서 도달한 Java 메서드, 재구성한 MyBatis SQL과 해당 흐름의 분석 진단입니다. 업무 코드에는 조직에서 승인한 처리 위치와 전송 범위를 적용합니다.
+
+| CLI 환경변수 | 값 |
+| --- | --- |
+| `SPELUNK_LLM_PROVIDER` | 기본값 `claude-code`. HTTP 모델 호출은 `openai-compatible` |
+| `SPELUNK_LLM_ENDPOINT` | 기본값 `https://api.openai.com/v1/chat/completions`. 호환 사내 게이트웨이의 전체 HTTPS URL도 가능. 로컬 검증에서 리터럴 루프백 HTTP 허용 |
+| `SPELUNK_LLM_MODEL` | `json_schema` 구조화 출력을 지원하는 모델 ID. API 방식에 필수 |
+| `SPELUNK_LLM_API_KEY` | API 방식에 필수인 Bearer 토큰. 배포 환경의 시크릿으로 주입 |
+| `SPELUNK_LLM_TIMEOUT` | 기본값 `PT2M` |
+| `SPELUNK_LLM_MAX_RESPONSE_BYTES` | 기본값 1,048,576바이트 |
+
+모델 호출은 `response_format.type=json_schema`와 `strict=true`를 사용합니다. 거부, 미완료 응답, 근거 범위를 벗어난 인용은 실패 처리하고 저장 결과를 유지합니다. [Chat Completions API](https://developers.openai.com/api/reference/resources/chat) · [구조화 출력 가이드](https://developers.openai.com/api/docs/guides/structured-outputs)
+
 ## 확인
 
 ```sh
@@ -69,6 +84,6 @@ curl --fail --silent http://127.0.0.1:8080/api/projects
 curl --fail --silent http://127.0.0.1:8080/api/routes
 ```
 
-`ready: true`가 나오면 브라우저에서 API 흐름을 조회할 수 있습니다. `ready: false`이면 DB 경로와 파일 권한을 확인하고 운영 CLI로 스캔을 실행합니다. 규칙을 갱신할 때는 승인된 소스로 `extract-rules`를 실행합니다. 재스캔하면 새 그래프로 교체되며 이전 규칙은 초기화됩니다. [운영 CLI 안내](../README.md#운영-cli)
+`ready: true`가 나오면 브라우저에서 진입점의 흐름을 조회할 수 있습니다. `ready: false`이면 DB 경로와 파일 권한을 확인하고 운영 CLI로 스캔을 실행합니다. 규칙을 갱신할 때는 승인된 소스로 `analyze`를 실행합니다. 재스캔하면 새 그래프로 교체되며 이전 규칙은 초기화됩니다. [운영 CLI 안내](../README.md#운영-cli)
 
 여러 프로젝트를 등록했다면 `/api/routes?project=billing`처럼 명시할 수 있습니다. 목록에 없는 ID는 404를 반환합니다.

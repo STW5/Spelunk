@@ -78,7 +78,8 @@ public final class Queries {
     }
 
     /**
-     * Flows for every route matching {@code path}. Accepts an optional HTTP method prefix
+     * Flows for every route matching {@code path}. A selector starting with {@code entry:} matches a
+     * registered Java entry point exactly. For HTTP routes, accepts an optional HTTP method prefix
      * ({@code "POST /orders/1"}), absolute URLs, trailing slashes, ;jsessionid and query strings.
      * Literal path matches win over pattern matches ({@code {id}}, {@code *}, {@code **}). Route
      * variants that differ only in query keys (e.g. Stripes {@code ?viewCategory}) are all
@@ -256,6 +257,13 @@ public final class Queries {
             return List.of();
         }
         String input = rawInput.trim();
+        if (input.startsWith(Analysis.ENTRY_PREFIX)) {
+            return routes.stream().filter(route -> route.methodEntry() && input.equals(route.path())).toList();
+        }
+        return matchHttpRoutes(input);
+    }
+
+    private List<Analysis.Route> matchHttpRoutes(String input) {
         String httpMethod = null;
         java.util.regex.Matcher m = HTTP_METHOD_PREFIX.matcher(input);
         if (m.matches() && !m.group(1).contains("/")) {
@@ -267,7 +275,7 @@ public final class Queries {
         List<Analysis.Route> literal = new ArrayList<>();
         List<Analysis.Route> pattern = new ArrayList<>();
         for (Analysis.Route route : routes) {
-            if (route.path() == null || !methodMatches(httpMethod, route.httpMethod())) {
+            if (route.path() == null || route.methodEntry() || !methodMatches(httpMethod, route.httpMethod())) {
                 continue;
             }
             ParsedPath candidate = ParsedPath.parse(route.path());
