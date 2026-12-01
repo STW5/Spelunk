@@ -2,7 +2,23 @@
 
 추출 규칙의 기대값을 테스트에서 관찰한 값과 비교합니다. 웹의 비즈니스 규칙 탭에서 규칙 번호, 검증 상태, 테스트 케이스, 기대값과 관찰값을 볼 수 있습니다.
 
-## 공개 JPetStore에서 실행
+## 다른 프로젝트에서 실행
+
+프로젝트 소스를 스캔할 때 해당 프로젝트의 DB를 `--db`로 지정합니다. 추출에서 사용한 소스와 동일한 리비전에서 프로젝트의 로컬 JUnit이나 통합 테스트를 실행하고 관찰값을 JSON으로 내보냅니다. 소스 해시는 해당 추출에 속한 값을 기록합니다.
+
+```json
+{
+  "suite": "billing:ledger-test",
+  "sourceDigest": "<동일한 소스로 추출했을 때의 sourceDigest>",
+  "cases": [
+    {"id": "active-invoice", "observed": {"httpStatus": 200, "visible": true}}
+  ]
+}
+```
+
+현재 추출의 `sourceDigest`와 `extractedAt`, 같은 `suite`, 규칙 번호와 테스트 케이스의 매핑을 작성합니다. 아래 JPetStore 예시와 같은 형식을 사용해 `verify-rules <API> <매핑> <관찰> --db <프로젝트 DB>`로 저장합니다. 팀 서버에 DB를 등록한 뒤 해당 프로젝트에서 판정을 조회합니다. [프로젝트 등록](deployment.md#여러-프로젝트-등록)
+
+## 공개 예제 JPetStore에서 실행
 
 Spelunk는 JDK 17 이상을 사용합니다. 공개 JPetStore 6.4.0의 upstream 빌드 조건에 따라 특성화 실행에는 JDK 21과 Git이 필요합니다. Maven Wrapper가 테스트 의존성을 내려받습니다. 검증에는 원본 코드와 테스트용 HSQLDB만 사용합니다.
 

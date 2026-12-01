@@ -30,10 +30,45 @@ java -jar /srv/spelunk/spelunk.jar web \
 
 팀 접속은 서버의 리버스 프록시에서 TLS와 조직 인증을 적용해 전달합니다. 웹 앱의 HTTP 포트는 프록시를 통해서만 접근하도록 설정합니다. 외부 공유용 데모는 공개 JPetStore 데이터로 별도 구성합니다.
 
+## 여러 프로젝트 등록
+
+운영 CLI에서 프로젝트별로 소스를 스캔해 별도 DB에 저장합니다.
+
+```sh
+java -jar /srv/spelunk/spelunk.jar scan /srv/source/billing --db /srv/spelunk/data/billing.db
+java -jar /srv/spelunk/spelunk.jar scan /srv/source/fulfillment --db /srv/spelunk/data/fulfillment.db
+```
+
+서버의 `/srv/spelunk/projects.yaml`에 분석 DB를 등록합니다.
+
+```yaml
+spelunk:
+  web:
+    default-project: billing
+    projects:
+      billing:
+        name: 청구
+        database: /srv/spelunk/data/billing.db
+      fulfillment:
+        name: 출고
+        database: /srv/spelunk/data/fulfillment.db
+```
+
+```sh
+java -jar /srv/spelunk/spelunk.jar web   --spring.config.additional-location=file:/srv/spelunk/projects.yaml
+```
+
+브라우저의 프로젝트 선택에서 조회 대상을 바꿀 수 있습니다. ID는 영문 소문자, 숫자와 단일 하이픈으로 구성합니다. `default-project`를 생략하면 ID 오름차순의 첫 프로젝트를 사용합니다. 프로젝트 등록이 비어 있으면 `SPELUNK_WEB_DATABASE` 또는 `spelunk.db`를 사용하는 기존 단일 프로젝트 모드로 실행합니다. [Spring Boot 외부 설정 문서](https://docs.spring.io/spring-boot/reference/features/external-config.html)
+
+웹 연결이 승인된 사용자는 등록된 프로젝트를 조회할 수 있습니다. 팀 내에서 공유가 허용된 프로젝트를 같은 서버 설정에 등록합니다. 프로젝트를 수정하거나 추가하면 서버를 재시작합니다.
+
 ## 확인
 
 ```sh
+curl --fail --silent http://127.0.0.1:8080/api/projects
 curl --fail --silent http://127.0.0.1:8080/api/routes
 ```
 
 `ready: true`가 나오면 브라우저에서 API 흐름을 조회할 수 있습니다. `ready: false`이면 DB 경로와 파일 권한을 확인하고 운영 CLI로 스캔을 실행합니다. 규칙을 갱신할 때는 승인된 소스로 `extract-rules`를 실행합니다. 재스캔하면 새 그래프로 교체되며 이전 규칙은 초기화됩니다. [운영 CLI 안내](../README.md#운영-cli)
+
+여러 프로젝트를 등록했다면 `/api/routes?project=billing`처럼 명시할 수 있습니다. 목록에 없는 ID는 404를 반환합니다.

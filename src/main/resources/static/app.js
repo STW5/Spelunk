@@ -26,9 +26,20 @@
     tableName: $("table-name"),
     impactForm: $("impact-form"),
     impactTarget: $("impact-target"),
+    picker: $("project-picker"),
+    projectSelect: $("project-select"),
+    projectName: $("project-name"),
   };
 
   const state = {
+    // "pending" until GET projects answers; "ready" with a catalog; "legacy" for a server
+    // without the projects endpoint (requests then carry no project parameter).
+    catalog: "pending",
+    projects: [],
+    defaultProject: null,
+    project: null, // project id every data request is made for
+    gen: 0, // bumps on every project switch; responses from an older generation are dropped
+    routesController: null,
     routes: [],
     visible: [],
     selected: null, // route key "METHOD path"
@@ -130,6 +141,12 @@
     return body;
   }
 
+  // Data request for the current project. The id is captured now, so a request always names
+  // the project it was made for even if the picker changes while it is in flight.
+  function api(path, params, signal) {
+    return getJson(path, Object.assign({}, params, { project: state.project }), signal);
+  }
+
   function setState(el, tone, message, retry) {
     el.replaceChildren();
     if (!tone) {
@@ -154,15 +171,47 @@
 
   function readHash() {
     const p = new URLSearchParams(location.hash.slice(1));
-    return { route: p.get("route"), handler: p.get("handler"), tab: p.get("tab") };
+    return { project: p.get("project"), route: p.get("route"), handler: p.get("handler"), tab: p.get("tab") };
+  }
+
+  // Route/handler in the hash belong to the hash's project. They apply only when that project
+  // is the one being shown, or when the hash names no project (links from before projects).
+  function scopedWant(want, projectId) {
+    if (want.project == null || want.project === projectId) return want;
+    return { tab: want.tab };
   }
 
   function selectedRoute() {
     return state.routes.find((r) => routeId(r) === state.selected) || null;
   }
 
+  // True while a deep link has not been applied yet: the catalog is still pending, or the
+  // route list for the current project has not loaded (or failed) since the intent was taken.
+  const intentUnresolved = () => state.catalog === "pending" || (state.selected == null && state.pendingWant != null);
+
   function writeHash() {
+    if (intentUnresolved()) {
+      // Keep the unresolved project/route; only the tab changes. Without this a tab click
+      // during loading would rewrite the hash from the empty selection and lose the link.
+      let p;
+      if (state.catalog === "pending") {
+        p = new URLSearchParams(location.hash.slice(1));
+      } else {
+        p = new URLSearchParams();
+        const w = state.pendingWant;
+        if (state.catalog === "ready" && state.project != null) p.set("project", state.project);
+        if (w.route) p.set("route", w.route);
+        if (w.route && w.handler) p.set("handler", w.handler);
+        state.pendingWant = Object.assign({}, w, { tab: state.tab });
+      }
+      if (state.tab !== "flow") p.set("tab", state.tab);
+      else p.delete("tab");
+      const next = `#${p}`;
+      if (location.hash !== next) history.replaceState(null, "", next);
+      return;
+    }
     const p = new URLSearchParams();
+    if (state.catalog === "ready" && state.project != null) p.set("project", state.project);
     const sel = selectedRoute();
     if (sel) {
       p.set("route", routeKey(sel));
@@ -211,7 +260,18 @@
 
   // ------------------------------------------------------------ route list
 
-  async function loadRoutes() {
+  async function loadRoutes(wanted) {
+    if (state.routesController) state.routesController.abort();
+    const controller = new AbortController();
+    state.routesController = controller;
+    const gen = state.gen;
+    const fresh = () => gen === state.gen && controller === state.routesController;
+    // Route/tab to select once the list arrives. A hash edit made while this load is pending
+    // replaces it (see the hashchange handler), so the latest intent wins, not this argument.
+    state.pendingWant = wanted || null;
+    state.routesLoading = true;
+    const retry = () => { if (fresh()) loadRoutes(state.pendingWant); };
+
     els.list.replaceChildren();
     els.count.textContent = "";
     setState(els.routesState, "loading", "라우트 목록을 불러오는 중…");
@@ -219,17 +279,23 @@
     els.snapshot.textContent = "분석 결과 확인 중…";
     let body;
     try {
-      body = await getJson("routes");
+      body = await api("routes", null, controller.signal);
     } catch (e) {
-      setState(els.routesState, "error", `라우트를 불러오지 못했습니다. ${e.message}`, loadRoutes);
+      if (!fresh() || e.name === "AbortError") return;
+      state.routesLoading = false;
+      setState(els.routesState, "error", `라우트를 불러오지 못했습니다. ${e.message}`, retry);
       els.snapshot.dataset.tone = "error";
       els.snapshot.textContent = "서버 응답 오류";
       return;
     }
+    if (!fresh()) return;
+    state.routesLoading = false;
+    const latestWant = state.pendingWant;
+    state.pendingWant = null;
     const routes = Array.isArray(body.routes) ? body.routes : [];
     if (body.ready === false) {
       setState(els.routesState, "warn",
-        "저장된 분석 결과가 없습니다. scan 명령으로 소스를 분석한 뒤 웹 서버에 SQLite 파일을 연결하세요.", loadRoutes);
+        "저장된 분석 결과가 없습니다. scan 명령으로 소스를 분석한 뒤 웹 서버에 SQLite 파일을 연결하세요.", retry);
       els.snapshot.dataset.tone = "warn";
       els.snapshot.textContent = "분석 결과 없음";
       showEmpty("분석 결과가 준비되면 API를 선택할 수 있습니다.");
@@ -248,10 +314,123 @@
     }
     renderRouteList();
 
-    const wanted = readHash();
-    if (wanted.tab) selectTab(wanted.tab, false);
-    const initial = (wanted.route && findRoute(wanted.route, wanted.handler)) || state.routes[0];
+    const want = latestWant || {};
+    if (want.tab) selectTab(want.tab, false);
+    const initial = (want.route && findRoute(want.route, want.handler)) || state.routes[0];
     selectRoute(routeId(initial), false);
+  }
+
+  // ------------------------------------------------------------ projects
+
+  function hasProject(id) {
+    return id != null && state.projects.some((p) => p.id === id);
+  }
+
+  // Hash project when it is in the catalog, otherwise the server default (or the first entry).
+  function resolveProject(id) {
+    if (hasProject(id)) return id;
+    if (hasProject(state.defaultProject)) return state.defaultProject;
+    return state.projects.length ? state.projects[0].id : null;
+  }
+
+  const projectLabel = (p) => (p.name != null && String(p.name).trim() ? String(p.name) : p.id);
+
+  function renderPicker() {
+    const list = state.projects;
+    els.picker.hidden = list.length === 0;
+    const multi = list.length > 1;
+    els.projectSelect.hidden = !multi;
+    els.projectName.hidden = multi;
+    if (multi) {
+      els.projectSelect.replaceChildren(...list.map((p) => h("option", { value: p.id, text: projectLabel(p) })));
+      els.projectSelect.value = state.project;
+    } else if (list.length === 1) {
+      els.projectName.textContent = projectLabel(list[0]);
+      els.projectName.title = list[0].id;
+    }
+  }
+
+  // Drops everything that belongs to the previous project: in-flight requests (aborted and,
+  // through the generation/sequence counters, ignored if they still settle), the route list,
+  // search text, selection, evidence panels and lookup inputs/results.
+  function resetProjectData() {
+    state.gen += 1;
+    state.seq += 1;
+    state.lookupSeq += 1;
+    for (const k of ["routesController", "controller", "lookupController"]) {
+      if (state[k]) state[k].abort();
+      state[k] = null;
+    }
+    state.routes = [];
+    state.visible = [];
+    state.selected = null;
+    state.routesLoading = false;
+    state.pendingWant = null;
+    els.search.value = "";
+    els.list.replaceChildren();
+    els.count.textContent = "";
+    els.tableName.value = "";
+    els.impactTarget.value = "";
+    panelBody("lookup").replaceChildren();
+    setState(panelState("lookup"), null);
+    showEmpty("왼쪽 목록에서 API를 선택하세요.");
+  }
+
+  // fromHash: the hash already names this project (and maybe a route), so it is left alone
+  // until the route list loads; a picker change records the new project in the hash at once.
+  function switchProject(id, wanted, fromHash) {
+    if (!hasProject(id)) return;
+    resetProjectData();
+    state.project = id;
+    if (els.projectSelect.value !== id) els.projectSelect.value = id;
+    if (!fromHash) writeHash();
+    loadRoutes(wanted);
+  }
+
+  function initProjects() {
+    els.projectSelect.addEventListener("change", () => {
+      const id = els.projectSelect.value;
+      if (id !== state.project) switchProject(id, null, false);
+    });
+  }
+
+  async function loadCatalog() {
+    const gen = state.gen;
+    setState(els.routesState, "loading", "프로젝트 목록을 불러오는 중…");
+    els.snapshot.dataset.tone = "";
+    els.snapshot.textContent = "프로젝트 확인 중…";
+    let body;
+    try {
+      body = await getJson("projects");
+    } catch (e) {
+      if (gen !== state.gen) return;
+      setState(els.routesState, "error", `프로젝트 목록을 불러오지 못했습니다. ${e.message}`, loadCatalog);
+      els.snapshot.dataset.tone = "error";
+      els.snapshot.textContent = "서버 응답 오류";
+      return;
+    }
+    if (gen !== state.gen) return;
+    state.projects = (Array.isArray(body.projects) ? body.projects : [])
+      .filter((p) => p && p.id != null && String(p.id) !== "")
+      .map((p) => ({ id: String(p.id), name: p.name }));
+    state.defaultProject = body.defaultProject != null ? String(body.defaultProject) : null;
+    state.catalog = "ready";
+
+    if (state.projects.length === 0) {
+      renderPicker();
+      setState(els.routesState, "warn", "서버에 등록된 프로젝트가 없습니다. 웹 서버의 프로젝트 설정을 확인하세요.", loadCatalog);
+      els.snapshot.dataset.tone = "warn";
+      els.snapshot.textContent = "프로젝트 없음";
+      showEmpty("프로젝트가 등록되면 API를 선택할 수 있습니다.");
+      return;
+    }
+    const want = readHash();
+    state.project = resolveProject(want.project);
+    renderPicker();
+    setState(panelState("lookup"), null); // drop a "wait for catalog" notice
+    syncLookupEnabled();
+    // The hash is rewritten with the resolved project once a route is selected.
+    loadRoutes(scopedWant(want, state.project));
   }
 
   function matches(route, terms) {
@@ -392,7 +571,7 @@
     setState(panelState("rules"), "loading", "저장된 규칙을 불러오는 중…");
     const retry = () => { if (fresh()) loadEvidence(route); };
 
-    getJson("flow", { url }, controller.signal).then((body) => {
+    api("flow", { url }, controller.signal).then((body) => {
       if (!fresh()) return;
       renderFlow(body, route, retry);
     }, (e) => {
@@ -402,7 +581,7 @@
       setState(panelState("sql"), "error", msg, retry);
     });
 
-    getJson("rules", { url }, controller.signal).then((body) => {
+    api("rules", { url }, controller.signal).then((body) => {
       if (!fresh()) return;
       renderRules(body, retry);
     }, (e) => {
@@ -657,23 +836,37 @@
       const v = els.impactTarget.value.trim();
       if (v) runLookup("impact", v);
     });
+    syncLookupEnabled(); // disabled until the project catalog resolves
+  }
+
+  // Disable data lookup until the server catalog resolves a project.
+  const projectReady = () => state.catalog === "ready" && state.project != null;
+
+  function syncLookupEnabled() {
+    const on = projectReady();
+    for (const b of document.querySelectorAll(".lookup-form button[type=submit]")) b.disabled = !on;
   }
 
   function runLookup(kind, value) {
+    const st = panelState("lookup");
+    const out = panelBody("lookup");
+    if (!projectReady()) {
+      setState(st, "warn", "프로젝트 목록을 불러온 뒤 조회할 수 있습니다.");
+      return;
+    }
     if (state.lookupController) state.lookupController.abort();
     const controller = new AbortController();
     state.lookupController = controller;
     const seq = ++state.lookupSeq;
-    const fresh = () => seq === state.lookupSeq;
-    const st = panelState("lookup");
-    const out = panelBody("lookup");
+    const project = state.project;
+    const fresh = () => seq === state.lookupSeq && project === state.project;
     const retry = () => { if (fresh()) runLookup(kind, value); };
     out.replaceChildren();
     setState(st, "loading", kind === "table" ? `${value} 사용처를 조회하는 중…` : `${value} 영향 범위를 조회하는 중…`);
 
     const req = kind === "table"
-      ? getJson("tables", { name: value }, controller.signal)
-      : getJson("impact", { target: value }, controller.signal);
+      ? api("tables", { name: value }, controller.signal)
+      : api("impact", { target: value }, controller.signal);
 
     req.then((body) => {
       if (!fresh()) return;
@@ -744,14 +937,32 @@
   // ------------------------------------------------------------ boot
 
   window.addEventListener("hashchange", () => {
-    const want = readHash();
+    if (state.catalog === "pending") return; // the catalog load reads the hash itself
+    let want = readHash();
+    if (state.catalog === "ready") {
+      const id = resolveProject(want.project);
+      if (id !== state.project) {
+        switchProject(id, scopedWant(want, id), true);
+        return;
+      }
+      want = scopedWant(want, id);
+    }
+    if (state.routesLoading || intentUnresolved()) {
+      // Same project, list still loading (or failed, awaiting retry): remember the newest
+      // route/tab; loadRoutes applies it when the list arrives.
+      state.pendingWant = want;
+      return;
+    }
     if (want.tab && want.tab !== state.tab) selectTab(want.tab, false);
     const target = want.route && findRoute(want.route, want.handler);
     if (target && routeId(target) !== state.selected) selectRoute(routeId(target), false);
+    // An absent or unknown project in the hash is replaced by the one actually shown.
+    if (state.catalog === "ready" && readHash().project !== state.project) writeHash();
   });
 
   initTabs();
   initRouteList();
   initLookup();
-  loadRoutes();
+  initProjects();
+  loadCatalog();
 })();

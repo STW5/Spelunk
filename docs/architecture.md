@@ -6,7 +6,7 @@
 | 로컬 저장 | 분석 그래프와 호출 이력을 SQLite에 저장합니다. | M2 |
 | 실행 애플리케이션 | Spring Boot에서 웹과 운영 CLI·MCP 모드의 실행 수명주기와 설정을 관리합니다. | M2 · W1 |
 | 규칙 검증 | JUnit에서 수집한 관찰값과 규칙 기대값을 비교해 판정과 근거를 기록합니다. | M4 |
-| 웹 조회 | Spring MVC가 브라우저 대시보드와 HTTP 조회 API를 제공합니다. | W1 |
+| 웹 조회 | Spring MVC가 프로젝트 목록과 선택한 프로젝트의 HTTP 조회 API를 제공합니다. | W1 · W2 |
 | MCP 전송 | 공식 Java MCP SDK로 stdio 도구를 제공합니다. 표준 출력은 프로토콜에 사용합니다. | M2 |
 | 규칙 추출 | CLI가 선택한 API의 메서드와 SQL 범위를 만들어 Claude Code CLI에 전달합니다. 응답의 근거 범위를 검사하고 규칙을 현재 스캔과 연결해 저장합니다. | M3 |
 
@@ -27,7 +27,7 @@
 | `spelunk.storage` | 그래프·규칙·사용량의 SQLite 저장 | `analysis`의 결과 모델 |
 | `spelunk.llm` | Claude Code 프로세스 실행 및 응답 수신 | `application`의 `RuleModel` |
 
-패키지 경계는 [ADR 0001](adr/0001-package-boundaries.md), 웹 우선 방향과 노출 범위는 [ADR 0002](adr/0002-web-first.md)에 기록합니다. 웹의 실행과 운영은 [배포 문서](deployment.md)를 따릅니다.
+패키지 경계는 [ADR 0001](adr/0001-package-boundaries.md), 웹 우선 방향과 노출 범위는 [ADR 0002](adr/0002-web-first.md)에 기록합니다. 프로젝트 ID와 분석 DB의 연결은 [ADR 0004](adr/0004-project-stores.md)에 기록합니다. 웹의 실행과 운영은 [배포 문서](deployment.md)를 따릅니다.
 
 ## 공개 검증 데이터
 

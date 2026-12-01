@@ -6,10 +6,10 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -21,14 +21,17 @@ import org.springframework.web.bind.annotation.RestController;
 import spelunk.application.SpelunkService;
 
 /**
- * Read-only HTTP view of one operator-configured analysis store.
+ * Read-only HTTP view of operator-configured analysis stores, one per registered project.
  *
- * <p>The store path comes only from {@code spelunk.web.database} (env {@code SPELUNK_WEB_DATABASE});
- * clients cannot choose a database or source root, trigger scans, read files or call a model. Bodies
+ * <p>Store paths come only from server configuration ({@link ProjectRegistry}); a request may name a
+ * registered project with {@code ?project=<id>} and otherwise reads the default project. Clients
+ * cannot choose a database or source root, trigger scans, read files or call a model. Each request
+ * resolves its own store path; there is no shared "current" project. Bodies
  * are the {@link SpelunkService} payloads without the top-level {@code db}/{@code meta}/{@code root}
  * keys; relative {@code file:line} locations and evidence are kept. Every response is
  * {@code Cache-Control: no-store}. Errors are {@code {"error": "..."}} with generic messages:
- * 400 for a blank or malformed parameter, 503 when the store is missing or cannot be read.
+ * 404 for a blank or unregistered {@code project} (never echoed, no fallback), 400 for a blank or
+ * malformed query parameter, 503 when the store is missing or cannot be read.
  */
 @RestController
 @ConditionalOnWebApplication
@@ -47,16 +50,36 @@ public class DashboardController {
     }
 
     private final SpelunkService service;
-    private final Path db;
+    private final ProjectRegistry registry;
 
-    public DashboardController(SpelunkService service,
-                               @Value("${spelunk.web.database:spelunk.db}") String database) {
+    public DashboardController(SpelunkService service, ProjectRegistry registry) {
         this.service = service;
-        this.db = Path.of(database.isBlank() ? "spelunk.db" : database.strip());
+        this.registry = registry;
+    }
+
+    /** Registered projects for the selector; store paths stay on the server. */
+    @GetMapping("/projects")
+    public ResponseEntity<Map<String, Object>> projects() {
+        List<Map<String, Object>> projects = registry.projects().stream().map(p -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", p.id());
+            item.put("name", p.name());
+            return item;
+        }).toList();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("projects", projects);
+        body.put("defaultProject", registry.defaultProject().id());
+        return ok(body);
     }
 
     @GetMapping("/routes")
-    public ResponseEntity<Map<String, Object>> routes() {
+    public ResponseEntity<Map<String, Object>> routes(
+            @RequestParam(name = "project", required = false) String project) {
+        Optional<ProjectRegistry.Project> selected = registry.select(project);
+        if (selected.isEmpty()) {
+            return projectNotFound();
+        }
+        Path db = selected.get().database();
         Map<String, Object> body = new LinkedHashMap<>();
         if (!Files.isRegularFile(db)) { // never let a read create the store
             body.put("ready", false);
@@ -73,28 +96,41 @@ public class DashboardController {
     }
 
     @GetMapping("/flow")
-    public ResponseEntity<Map<String, Object>> flow(@RequestParam(name = "url", required = false) String url) {
-        return query("url", url, service::apiFlow);
+    public ResponseEntity<Map<String, Object>> flow(
+            @RequestParam(name = "project", required = false) String project,
+            @RequestParam(name = "url", required = false) String url) {
+        return query(project, "url", url, service::apiFlow);
     }
 
     @GetMapping("/rules")
-    public ResponseEntity<Map<String, Object>> rules(@RequestParam(name = "url", required = false) String url) {
-        return query("url", url, service::businessRules);
+    public ResponseEntity<Map<String, Object>> rules(
+            @RequestParam(name = "project", required = false) String project,
+            @RequestParam(name = "url", required = false) String url) {
+        return query(project, "url", url, service::businessRules);
     }
 
     @GetMapping("/tables")
-    public ResponseEntity<Map<String, Object>> tables(@RequestParam(name = "name", required = false) String name) {
-        return query("name", name, service::tableUsage);
+    public ResponseEntity<Map<String, Object>> tables(
+            @RequestParam(name = "project", required = false) String project,
+            @RequestParam(name = "name", required = false) String name) {
+        return query(project, "name", name, service::tableUsage);
     }
 
     @GetMapping("/impact")
-    public ResponseEntity<Map<String, Object>> impact(@RequestParam(name = "target", required = false) String target) {
-        return query("target", target, service::impact);
+    public ResponseEntity<Map<String, Object>> impact(
+            @RequestParam(name = "project", required = false) String project,
+            @RequestParam(name = "target", required = false) String target) {
+        return query(project, "target", target, service::impact);
     }
 
     // ---------------------------------------------------------------- helpers
 
-    private ResponseEntity<Map<String, Object>> query(String name, String raw, Query query) {
+    private ResponseEntity<Map<String, Object>> query(String project, String name, String raw, Query query) {
+        Optional<ProjectRegistry.Project> selected = registry.select(project);
+        if (selected.isEmpty()) {
+            return projectNotFound();
+        }
+        Path db = selected.get().database();
         String value = raw == null ? "" : raw.strip();
         if (value.isEmpty()) {
             return error(HttpStatus.BAD_REQUEST, "parameter '" + name + "' is required");
@@ -135,6 +171,10 @@ public class DashboardController {
 
     private static ResponseEntity<Map<String, Object>> ok(Map<String, Object> body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
+    }
+
+    private static ResponseEntity<Map<String, Object>> projectNotFound() {
+        return error(HttpStatus.NOT_FOUND, "project not found");
     }
 
     private static ResponseEntity<Map<String, Object>> unavailable(Exception e) {
