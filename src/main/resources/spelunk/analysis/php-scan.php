@@ -6,7 +6,9 @@ final class PhpSource
     private array $tokens;
     private array $pairs = [];
     private array $symbols = [];
+    private array $types = [];
     private array $diagnostics = [];
+    private const NAME = [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_NAME_RELATIVE];
     private const ALTERNATIVE_BLOCKS = [
         T_IF => T_ENDIF, T_FOR => T_ENDFOR, T_FOREACH => T_ENDFOREACH, T_WHILE => T_ENDWHILE,
         T_SWITCH => T_ENDSWITCH, T_DECLARE => T_ENDDECLARE,
@@ -36,11 +38,12 @@ final class PhpSource
         $terminated = str_ends_with($this->source, "\n") || str_ends_with($this->source, "\r");
         $this->add('php:file:' . $this->file, 1, max(1, $newlines + (int) !$terminated),
             0, strlen($this->source), $calls);
-        return ['file' => $this->file, 'symbols' => $this->symbols, 'diagnostics' => $this->diagnostics];
+        return ['file' => $this->file, 'symbols' => $this->symbols, 'types' => $this->types,
+            'diagnostics' => $this->diagnostics];
     }
 
     private function scope(int $first, int $end, string $namespace, ?string $class, string $scope,
-                           array $functions, array $classes, array &$calls): void
+                           array $functions, array $classes, array &$calls, array $receivers = []): void
     {
         for ($i = $first; $i < $end; $i++) {
             $token = $this->tokens[$i];
@@ -78,6 +81,12 @@ final class PhpSource
                 if ($body !== null) {
                     $name = $this->tokens[$i + 1];
                     $last = $this->pairs[$body];
+                    if ($name->is(T_STRING)) {
+                        $this->types[] = [
+                            'id' => strtolower($this->qualify($namespace, $name->text)),
+                            'concrete' => $scope === 'file' && $token->is(T_CLASS) && !$this->isAbstractClass($i),
+                        ];
+                    }
                     if ($scope === 'file' && $name->is(T_STRING) && $token->is([T_CLASS, T_ENUM])) {
                         $className = $this->qualify($namespace, $name->text);
                         $ignored = [];
@@ -101,19 +110,23 @@ final class PhpSource
                     if (in_array($scope, ['file', 'class'], true) && $name->is(T_STRING)) {
                         $id = $class === null ? $this->qualify($namespace, $name->text) : $class . '::' . $name->text;
                         $nestedCalls = [];
-                        $this->scope($body + 1, $last, $namespace, $class, 'callable', $functions, $classes, $nestedCalls);
+                        $locals = $this->localReceivers($nameIndex + 1, $body, $last, $namespace, $functions, $classes);
+                        $this->scope($body + 1, $last, $namespace, $class, 'callable', $functions, $classes,
+                            $nestedCalls, $locals);
                         $closing = $this->tokens[$last];
                         $start = $i;
                         $static = false;
+                        $public = $class !== null;
                         while (($modifier = $this->tokens[$start - 1] ?? null)?->is([
                             T_STATIC, T_PUBLIC, T_PROTECTED, T_PRIVATE, T_FINAL, T_ABSTRACT
                         ])) {
                             $static = $static || $modifier->is(T_STATIC);
+                            $public = $public && !$modifier->is([T_PRIVATE, T_PROTECTED]);
                             $start--;
                         }
                         $firstToken = $this->tokens[$start];
                         $this->add('php:' . strtolower($id), $firstToken->line, $closing->line,
-                            $firstToken->pos, $closing->pos + 1, $nestedCalls, $static);
+                            $firstToken->pos, $closing->pos + 1, $nestedCalls, $static, $public);
                     } else {
                         $this->uncertain($calls, $token->line, 'closure or conditional function has runtime activation');
                     }
@@ -140,15 +153,99 @@ final class PhpSource
                     $this->diagnostics[] = ['line' => $token->line, 'code' => 'UNSUPPORTED_CLASS_BODY',
                         'detail' => 'class property hooks or trait adaptations require runtime context'];
                 } else {
-                    $this->scope($i + 1, $last, $namespace, $class, 'block', $functions, $classes, $calls);
+                    $this->scope($i + 1, $last, $namespace, $class, 'block', $functions, $classes, $calls, $receivers);
                 }
                 $i = $last;
                 continue;
             }
             if ($scope !== 'class') {
-                $this->scanCall($i, $namespace, $class, $functions, $classes, $calls);
+                $this->scanCall($i, $namespace, $class, $functions, $classes, $calls, $receivers);
             }
         }
+    }
+
+    private function isAbstractClass(int $index): bool
+    {
+        for ($i = $index - 1; $i >= 0 && $this->tokens[$i]->is([T_FINAL, T_READONLY, T_ABSTRACT]); $i--) {
+            if ($this->tokens[$i]->is(T_ABSTRACT)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Recognize a prefix of unconditional allocations. A tracked variable is otherwise used
+     * only as a direct receiver, so PHP references and assignments cannot replace its object.
+     */
+    private function localReceivers(int $signature, int $body, int $end, string $namespace,
+                                    array $functions, array $classes): array
+    {
+        $locals = [];
+        $first = $body + 1;
+        for ($i = $first; $i + 4 < $end; $i = $after + 1) {
+            $variable = $this->tokens[$i];
+            $name = $this->tokens[$i + 3];
+            if (!$variable->is(T_VARIABLE) || !$this->tokens[$i + 1]->is('=')
+                    || !$this->tokens[$i + 2]->is(T_NEW) || !$name->is(self::NAME)
+                    || in_array(strtolower($name->text), ['self', 'static', 'parent'], true)) {
+                break;
+            }
+            $after = $i + 4;
+            if ($this->tokens[$after]->is('(')) {
+                $after = ($this->pairs[$after] ?? $end) + 1;
+            }
+            if ($after >= $end || !$this->tokens[$after]->is(';')) {
+                break;
+            }
+            $type = $this->resolve($name, $namespace, $classes);
+            if ($type !== null && !in_array($variable->text, [
+                '$this', '$GLOBALS', '$_GET', '$_POST', '$_SERVER', '$_COOKIE', '$_FILES', '$_ENV', '$_REQUEST', '$_SESSION'
+            ], true)) {
+                $locals[$variable->text] = ['type' => strtolower($type), 'allocation' => $i, 'readyAfter' => $after];
+            }
+        }
+        for ($i = $signature; $i < $end && $locals !== []; $i++) {
+            $token = $this->tokens[$i];
+            if ($i >= $first && $this->canReplaceLocals($i, $namespace, $functions, $classes)) {
+                return [];
+            }
+            if (!$token->is(T_VARIABLE) || !isset($locals[$token->text])) {
+                continue;
+            }
+            $local = $locals[$token->text];
+            if ($i === $local['allocation']) {
+                continue;
+            }
+            if ($i <= $local['readyAfter'] || !$this->tokens[$i + 1]->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])
+                    || !($this->tokens[$i + 2] ?? null)?->is(T_STRING)
+                    || !($this->tokens[$i + 3] ?? null)?->is('(') || $this->hasComplexReceiver($i)) {
+                unset($locals[$token->text]);
+            }
+        }
+        return $locals;
+    }
+
+    private function canReplaceLocals(int $i, string $namespace, array $functions, array $classes): bool
+    {
+        $token = $this->tokens[$i];
+        if ($token->is([T_INCLUDE, T_INCLUDE_ONCE, T_REQUIRE, T_REQUIRE_ONCE, T_EVAL, T_GOTO,
+            T_GLOBAL, '$', T_DOLLAR_OPEN_CURLY_BRACES])) {
+            return true;
+        }
+        if (!$token->is(self::NAME) || !($this->tokens[$i + 1] ?? null)?->is('(')) {
+            return false;
+        }
+        $resolved = $this->resolve($token, $namespace, $token->is(T_NAME_QUALIFIED) ? $classes : $functions);
+        return strtolower($resolved ?? '') === 'extract'
+            || ($token->is(T_STRING) && strtolower($token->text) === 'extract');
+    }
+
+    private function hasComplexReceiver(int $index): bool
+    {
+        return ($this->tokens[$index - 1] ?? null)?->is([
+            T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, '$'
+        ]) ?? false;
     }
 
     private function startsAlternativeBlock(int $i): bool
@@ -212,7 +309,7 @@ final class PhpSource
     }
 
     private function scanCall(int $i, string $namespace, ?string $class, array $functions,
-                              array $classes, array &$calls): void
+                              array $classes, array &$calls, array $receivers): void
     {
         $token = $this->tokens[$i];
         $before = $this->tokens[$i - 1] ?? null;
@@ -261,7 +358,18 @@ final class PhpSource
             $this->uncertain($calls, $token->line, 'first-class callable reference');
             return;
         }
-        if ($token->is(T_VARIABLE) || $before?->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])) {
+        if ($before?->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])) {
+            $receiver = $this->tokens[$i - 2] ?? null;
+            $local = $receiver?->is(T_VARIABLE) ? ($receivers[$receiver->text] ?? null) : null;
+            if ($token->is(T_STRING) && $local !== null && !$this->hasComplexReceiver($i - 2)) {
+                $this->site($calls, $token->line, ['php:' . $local['type'] . '::' . strtolower($token->text)],
+                    '', false, $local['type']);
+                return;
+            }
+            $this->uncertain($calls, $token->line, 'receiver type is not confirmed for ' . $token->text);
+            return;
+        }
+        if ($token->is(T_VARIABLE)) {
             $this->uncertain($calls, $token->line, 'call target depends on a runtime value');
             return;
         }
@@ -335,15 +443,16 @@ final class PhpSource
     }
 
     private function add(string $id, int $line, int $lastLine, int $startOffset, int $endOffset, array $calls,
-                         bool $staticMethod = false): void
+                         bool $staticMethod = false, bool $publicMethod = false): void
     {
-        $this->symbols[] = compact('id', 'line', 'lastLine', 'startOffset', 'endOffset', 'calls', 'staticMethod');
+        $this->symbols[] = compact('id', 'line', 'lastLine', 'startOffset', 'endOffset', 'calls',
+            'staticMethod', 'publicMethod');
     }
 
     private function site(array &$calls, int $line, array $candidates, string $uncertainty = '',
-                          bool $requiresStatic = false): void
+                          bool $requiresStatic = false, ?string $receiverType = null): void
     {
-        $calls[] = compact('line', 'candidates', 'uncertainty', 'requiresStatic');
+        $calls[] = compact('line', 'candidates', 'uncertainty', 'requiresStatic', 'receiverType');
     }
 
     private function uncertain(array &$calls, int $line, string $reason): void
@@ -363,7 +472,7 @@ while (($json = fgets(STDIN)) !== false) {
     try {
         $result = (new PhpSource($file, $input['source']))->analyze();
     } catch (ParseError $error) {
-        $result = ['file' => $file, 'symbols' => [], 'diagnostics' => [
+        $result = ['file' => $file, 'symbols' => [], 'types' => [], 'diagnostics' => [
             ['line' => $error->getLine(), 'code' => 'PARSE_ERROR', 'detail' => 'PHP syntax was rejected by the tokenizer']
         ]];
     }

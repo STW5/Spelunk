@@ -20,6 +20,12 @@ Spelunk의 초기 분석기는 Spring MVC와 Java 메서드에 맞춰져 있었�
 
 PHP의 동적 호출, 프레임워크 라우팅, ORM·PDO의 테이블 영향도는 별도로 검증해야 합니다. PHP 세대별 구문과 업무 결과 차이는 배포 환경의 PHP 버전에서 확인합니다. [PHP Tokenizer 문서](https://www.php.net/manual/en/function.token-get-all.php) · [PHP 이름 해석 규칙](https://www.php.net/manual/en/language.namespaces.rules.php)
 
+## 로컬 객체의 메서드 연결
+
+함수나 메서드의 첫 문장들에서 `$object = new Type(...);` 형태로 생성한 변수를 추적합니다. 생성 이후 해당 변수를 직접 메서드 호출에만 쓸 때, 스캔 범위 내에서 유일하게 선언된 구체 클래스의 공개 인스턴스 메서드에 연결합니다. 생성 결과를 다른 표현식에 넘기는 경우, 변수 재할당·참조·인자 전달, 비공개 생성자, 중복 클래스는 진단으로 남깁니다. 참조 전달은 호출 위치에 표식이 없어도 변수를 바꿀 수 있어 인자 전달 자체를 추적 제외 조건으로 삼습니다. [이슈 #22](https://github.com/STW5/Spelunk/issues/22) · [PHP 클래스와 객체](https://www.php.net/manual/en/language.oop5.basic.php) · [PHP 참조 전달](https://www.php.net/manual/en/language.references.pass.php)
+
+프로퍼티 주입, 팩터리 결과, 상속된 메서드는 이 방식으로 확정하기 어렵습니다. 이 범위에서는 실제로 로드된 클래스와 생성자의 성공 여부를 실행 관찰에서 확인합니다.
+
 ## 검증
 
 기준 예제, 회귀 테스트와 실무 파일럿 검증 범위를 [분석 품질 검증](../analysis-quality.md)에 기록합니다.

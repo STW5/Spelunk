@@ -28,14 +28,18 @@ final class PhpFlow {
     private static final int MAX_FILES = 5_000;
     private static final long MAX_OUTPUT_BYTES = 64L * 1024 * 1024;
 
-    private record Site(int line, List<String> candidates, String uncertainty, boolean requiresStatic) {}
+    private record Site(int line, List<String> candidates, String uncertainty, boolean requiresStatic,
+                        String receiverType) {}
 
     private record Symbol(String id, int line, int lastLine, int startOffset, int endOffset, List<Site> calls,
-                          boolean staticMethod) {}
+                          boolean staticMethod, boolean publicMethod) {}
 
     private record Diagnostic(int line, String code, String detail) {}
 
-    private record TokenizedFile(String file, List<Symbol> symbols, List<Diagnostic> diagnostics) {}
+    private record DeclaredType(String id, boolean concrete) {}
+
+    private record TokenizedFile(String file, List<Symbol> symbols, List<DeclaredType> types,
+                                 List<Diagnostic> diagnostics) {}
 
     private record Located(String file, Symbol symbol) {
         Analysis.Location declaration() {
@@ -73,7 +77,8 @@ final class PhpFlow {
             }
             Map<String, byte[]> sources = writeInput(root, files, input, diagnostics, wanted != null);
             run(directory, script, input, output);
-            Map<String, List<Located>> symbols = index(output, sources.keySet(), diagnostics);
+            Map<String, Boolean> concreteTypes = new LinkedHashMap<>();
+            Map<String, List<Located>> symbols = index(output, sources.keySet(), concreteTypes, diagnostics);
             for (var entry : entries.entrySet()) {
                 String alias = Analysis.ENTRY_PREFIX + entry.getKey();
                 String id = normalize(entry.getValue());
@@ -84,7 +89,7 @@ final class PhpFlow {
                 }
                 routes.add(new Analysis.Route(Analysis.METHOD_ENTRY, alias, id, declarations.get(0).declaration()));
             }
-            link(symbols, graph, diagnostics);
+            link(symbols, concreteTypes, graph, diagnostics);
             Map<String, Source> evidence = new LinkedHashMap<>();
             if (wanted != null) {
                 for (String id : wanted) {
@@ -197,7 +202,8 @@ final class PhpFlow {
         }
     }
 
-    private static Map<String, List<Located>> index(Path output, Set<String> files, List<String> diagnostics)
+    private static Map<String, List<Located>> index(Path output, Set<String> files,
+                                                     Map<String, Boolean> concreteTypes, List<String> diagnostics)
             throws IOException {
         if (Files.size(output) > MAX_OUTPUT_BYTES) {
             throw new IOException("PHP worker produced too much analysis data");
@@ -208,7 +214,7 @@ final class PhpFlow {
             for (String line; (line = reader.readLine()) != null; ) {
                 TokenizedFile parsed = JSON.readValue(line, TokenizedFile.class);
                 if (parsed == null || !files.contains(parsed.file()) || !returned.add(parsed.file())
-                        || parsed.symbols() == null || parsed.diagnostics() == null) {
+                        || parsed.symbols() == null || parsed.types() == null || parsed.diagnostics() == null) {
                     throw new IOException("invalid PHP tokenizer worker response");
                 }
                 for (Symbol symbol : parsed.symbols()) {
@@ -222,6 +228,10 @@ final class PhpFlow {
                 for (Diagnostic finding : parsed.diagnostics()) {
                     diagnostic(diagnostics, parsed.file(), finding.line(), finding.code(), finding.detail());
                 }
+                for (DeclaredType type : parsed.types()) {
+                    // A second declaration makes the name ambiguous even when method names differ.
+                    concreteTypes.merge(type.id(), type.concrete(), (previous, duplicate) -> false);
+                }
             }
         } catch (JacksonException e) {
             throw new IOException("invalid PHP tokenizer worker response");
@@ -232,7 +242,8 @@ final class PhpFlow {
         return symbols;
     }
 
-    private static void link(Map<String, List<Located>> symbols, List<Analysis.Call> graph, List<String> diagnostics) {
+    private static void link(Map<String, List<Located>> symbols, Map<String, Boolean> concreteTypes,
+                             List<Analysis.Call> graph, List<String> diagnostics) {
         Set<Analysis.Call> edges = new LinkedHashSet<>();
         for (var entry : symbols.entrySet()) {
             if (entry.getValue().size() != 1) {
@@ -247,12 +258,30 @@ final class PhpFlow {
                     diagnostic(diagnostics, from.file(), site.line(), "UNRESOLVED_CALL", entry.getKey() + ": " + detail);
                     continue;
                 }
+                String receiver = site.receiverType();
+                if (receiver != null && !concreteTypes.getOrDefault(receiver, false)) {
+                    diagnostic(diagnostics, from.file(), site.line(), "UNRESOLVED_CALL",
+                            entry.getKey() + " -> " + site.candidates() + ": receiver requires a unique concrete class");
+                    continue;
+                }
+                if (receiver != null && symbols.getOrDefault("php:" + receiver + "::__construct", List.of()).stream()
+                        .anyMatch(constructor -> !constructor.symbol().publicMethod())) {
+                    diagnostic(diagnostics, from.file(), site.line(), "UNRESOLVED_CALL",
+                            entry.getKey() + " -> " + site.candidates() + ": constructor is not public");
+                    continue;
+                }
                 List<String> candidates = site.candidates().stream().filter(symbols::containsKey).distinct().toList();
                 if (candidates.size() == 1 && symbols.get(candidates.get(0)).size() == 1) {
                     String target = candidates.get(0);
-                    if (site.requiresStatic() && !symbols.get(target).get(0).symbol().staticMethod()) {
+                    Symbol targetSymbol = symbols.get(target).get(0).symbol();
+                    if (site.requiresStatic() && !targetSymbol.staticMethod()) {
                         diagnostic(diagnostics, from.file(), site.line(), "UNRESOLVED_CALL",
                                 entry.getKey() + " -> " + target + ": non-static method requires a receiver");
+                        continue;
+                    }
+                    if (receiver != null && (!targetSymbol.publicMethod() || targetSymbol.staticMethod())) {
+                        diagnostic(diagnostics, from.file(), site.line(), "UNRESOLVED_CALL",
+                                entry.getKey() + " -> " + target + ": public instance declaration required");
                         continue;
                     }
                     edges.add(new Analysis.Call(entry.getKey(), target, new Analysis.Location(from.file(), site.line())));
