@@ -856,7 +856,8 @@
   };
   const RUN_DB_STATUS = {
     static_write: "정적 테이블·연산 일치",
-    not_in_static_writes: "정적 테이블·연산 근거 없음",
+    static_table_only: "테이블 근거 있음 · 연산 또는 스키마 확인 필요",
+    not_in_static_writes: "정적 테이블 쓰기 근거 없음",
     unavailable: "정적 비교 범위 밖",
   };
 

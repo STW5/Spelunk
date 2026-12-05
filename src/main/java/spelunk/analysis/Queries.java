@@ -491,6 +491,11 @@ public final class Queries {
 
     // ---------------------------------------------------------------- tables
 
+    /** Applies the same case, quoting and qualification rules as table usage lookup. */
+    public static boolean sameTableName(String observed, String analyzed) {
+        return tableMatches(tableSegments(observed), tableSegments(analyzed));
+    }
+
     private static List<String> tableSegments(String table) {
         if (table == null) {
             return List.of();

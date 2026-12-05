@@ -66,7 +66,7 @@ final class RunComparison {
             throw invalid("expected a single JSON object");
         }
         String scanId = text(root, "scanId", 128);
-        String handler = text(root, "handler", 512);
+        String handler = Analysis.canonicalSymbolId(text(root, "handler", 512));
         String suite = text(root, "suite", 128);
         String sourceRevision = text(root, "sourceRevision", 128);
         List<ObservedCase> cases = new ArrayList<>();
@@ -82,7 +82,8 @@ final class RunComparison {
             }
             List<CallPair> calls = new ArrayList<>();
             for (JsonNode call : array(item, "calls", 0, 2_000)) {
-                calls.add(new CallPair(text(call, "caller", 512), text(call, "callee", 512)));
+                calls.add(new CallPair(Analysis.canonicalSymbolId(text(call, "caller", 512)),
+                        Analysis.canonicalSymbolId(text(call, "callee", 512))));
             }
             List<Change> changes = new ArrayList<>();
             for (JsonNode change : array(item, "databaseChanges", 0, 500)) {
@@ -151,9 +152,15 @@ final class RunComparison {
             List<ChangeComparison> changes = observed.databaseChanges().stream().map(change -> {
                 String status = "unavailable";
                 if (hasSqlEvidence) {
-                    String name = staticWrites.get(change.table().toLowerCase(Locale.ROOT));
-                    boolean matched = name != null && writeOperations.get(name).contains(change.operation());
-                    status = matched ? "static_write" : "not_in_static_writes";
+                    List<Set<String>> matchingTables = writeOperations.entrySet().stream()
+                            .filter(table -> Queries.sameTableName(change.table(), table.getKey()))
+                            .map(Map.Entry::getValue).toList();
+                    if (matchingTables.isEmpty()) {
+                        status = "not_in_static_writes";
+                    } else {
+                        status = matchingTables.size() == 1 && matchingTables.get(0).contains(change.operation())
+                                ? "static_write" : "static_table_only";
+                    }
                 }
                 return new ChangeComparison(change.table(), change.operation(), change.rows(), status);
             }).toList();

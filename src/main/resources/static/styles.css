@@ -310,7 +310,8 @@ details.diag ul { margin: 0; padding: 0 14px 10px 32px; font-family: var(--mono)
 .run-badge[data-status="matched"], .run-badge[data-status="static_write"] {
   background: var(--accent-soft); color: var(--accent-strong); border-color: #a8dcd5;
 }
-.run-badge[data-status="observed_only"], .run-badge[data-status="not_in_static_writes"] {
+.run-badge[data-status="observed_only"], .run-badge[data-status="not_in_static_writes"],
+.run-badge[data-status="static_table_only"] {
   background: var(--warn-soft); color: var(--warn); border-color: #f1d8ad;
 }
 .run-db-scope { overflow-wrap: anywhere; }

@@ -87,7 +87,7 @@ java -jar build/libs/spelunk.jar web --spelunk.web.database=build/spelunk.db
 }
 ```
 
-호출자로부터 피호출자로 이어지는 한 번의 관찰마다 `calls`에 넣습니다. 심볼 ID는 대시보드에 표시되는 형식과 맞춥니다. 응답은 JSON 객체로 기록합니다. DB 변경의 작업은 `insert`, `update`, `delete` 중 하나입니다. 해당 케이스에서 기록한 호출이나 DB 변경이 없으면 빈 배열을 사용합니다. 파일 한 개에 최대 1 MiB와 케이스 20개를 허용합니다.
+호출자로부터 피호출자로 이어지는 한 번의 관찰마다 `calls`에 넣습니다. 심볼 ID는 대시보드에 표시되는 형식과 맞춥니다. PHP 함수·메서드의 대소문자와 앞의 역슬래시는 스캔과 같은 방식으로 정규화하고, PHP 파일 경로의 대소문자는 유지합니다. 응답은 JSON 객체로 기록합니다. DB 변경의 작업은 `insert`, `update`, `delete` 중 하나입니다. 해당 케이스에서 기록한 호출이나 DB 변경이 없으면 빈 배열을 사용합니다. 파일 한 개에 최대 1 MiB와 케이스 20개를 허용합니다.
 
 ```sh
 java -jar build/libs/spelunk.jar record-run entry:checkout build/runtime-observations.json --db build/runtime-demo.db
@@ -99,6 +99,6 @@ java -jar build/libs/spelunk.jar runs entry:checkout --db build/runtime-demo.db
 - **양쪽에서 확인**은 같은 호출자·피호출자 쌍을 양쪽에서 찾았음을 뜻합니다. 정적 위치와 실행 관찰 횟수를 함께 표시합니다.
 - **실행에서만 관찰**은 정적 호출 그래프에서 같은 쌍을 찾지 못했음을 뜻합니다.
 - **정적 분석에서만 발견**은 기록한 케이스에서 관찰되지 않았음을 뜻합니다. 다른 입력에서 실행되는 분기일 수 있습니다.
-- **DB 변경 비교**는 MyBatis 쓰기 근거의 테이블명과 작업 종류에 대응합니다. 행 수는 관찰값만 표시합니다. PHP나 SQL 근거가 없는 진입점에는 관찰한 변경을 표시하고 정적 비교 범위 밖임을 안내합니다.
+- **DB 변경 비교**는 MyBatis 쓰기 근거의 테이블명과 태그의 연산을 비교합니다. 테이블명은 영향도 조회와 같은 대소문자·인용부호·스키마 기준을 씁니다. 후보 테이블이 여러 개이거나 연산이 다르면 테이블 근거가 있고 추가 확인이 필요하다고 표시합니다. 행 수는 관찰값만 표시합니다. PHP나 SQL 근거가 없는 진입점에는 관찰 변경과 정적 비교 범위를 안내합니다.
 
 비교는 입력으로 제공된 호출 관계의 존재를 확인합니다. 실행 순서나 전체 실행 경로의 동치 여부를 판정하려면 별도의 검증이 필요합니다. 규칙의 기대값 비교는 기존 `verify-rules`에서 실행합니다. [재현 예제](runtime-comparison-demo.md) · [설계 결정](adr/0007-runtime-observations.md)

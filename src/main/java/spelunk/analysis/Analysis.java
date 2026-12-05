@@ -112,4 +112,9 @@ public final class Analysis {
     public static boolean isPhpSymbol(String id) {
         return id != null && id.startsWith("php:") && id.length() > "php:".length();
     }
+
+    /** Returns the identity used for stored PHP symbols; Java and other identities are returned unchanged. */
+    public static String canonicalSymbolId(String id) {
+        return isPhpSymbol(id) ? PhpFlow.normalize(id) : id;
+    }
 }

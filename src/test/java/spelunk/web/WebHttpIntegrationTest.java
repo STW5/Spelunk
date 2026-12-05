@@ -242,8 +242,9 @@ class WebHttpIntegrationTest {
         var measured = Map.of("id", "first-adoption",
                 "calls", List.of(known, known, Map.of("caller", knownCall, "callee", "demo.pets.Hook#dispatch()")),
                 "response", Map.of("httpStatus", 201, "view", "adopted"),
-                "databaseChanges", List.of(Map.of("table", "adoption", "operation", "insert", "rows", 1),
-                        Map.of("table", "adoption", "operation", "delete", "rows", 0)));
+                "databaseChanges", List.of(Map.of("table", "[team].[Adoption]", "operation", "insert", "rows", 1),
+                        Map.of("table", "adoption", "operation", "delete", "rows", 0),
+                        Map.of("table", "tracking", "operation", "insert", "rows", 1)));
         var observation = new LinkedHashMap<>(Map.of(
                 "scanId", new Store().scanId(database), "handler", handler, "suite", "synthetic-adoption",
                 "sourceRevision", "fixture-v1", "cases", List.of(measured)));
@@ -267,7 +268,8 @@ class WebHttpIntegrationTest {
         assertEquals("demo.pets.Hook#dispatch()", byStatus.get("observed_only").path("callee").asString());
         assertEquals(0, byStatus.get("static_only").path("observedCount").asInt());
         assertEquals("static_write", run.path("databaseChanges").get(0).path("status").asString());
-        assertEquals("not_in_static_writes", run.path("databaseChanges").get(1).path("status").asString());
+        assertEquals("static_table_only", run.path("databaseChanges").get(1).path("status").asString());
+        assertEquals("not_in_static_writes", run.path("databaseChanges").get(2).path("status").asString());
         assertEquals("not_recorded", okJson(get(server, "/api/runs?project=unobserved&url=" + q(selector)))
                 .path("status").asString());
         errorJson(get(server, "/api/runs?project=other&url=" + q(selector)), 404);
@@ -315,6 +317,38 @@ class WebHttpIntegrationTest {
             assertEquals(variant.path("selector").asString(), variant.path("suite").asString());
         }
         assertEquals(1, okJson(get(server, "/api/runs?url=" + q("GET /search?mode"))).path("reports").size());
+    }
+
+    @Test
+    void matchesRuntimePhpCasingWhilePreservingPhpFilePaths() throws Exception {
+        Path database = work.resolve("runtime-php-casing.db");
+        Path file = work.resolve("runtime-php-casing.json");
+        String handler = "php:vendor\\checkout::read";
+        var at = new Analysis.Location("Checkout.php", 4);
+        Store store = new Store();
+        store.save(database, new Analysis.Report(List.of(new Analysis.Route("METHOD", "entry:checkout", handler, at)),
+                List.of(new Analysis.Call(handler, "php:vendor\\checkout::commit", at),
+                        new Analysis.Call(handler, "php:file:Checkout.php", at)), List.of(), List.of()), Map.of());
+        Files.writeString(file, JSON.writeValueAsString(Map.of(
+                "scanId", store.scanId(database), "handler", "php:\\Vendor\\Checkout::Read",
+                "suite", "trace", "sourceRevision", "fixture", "cases", List.of(
+                        Map.of("id", "success",
+                                "calls", List.of(
+                                        Map.of("caller", "php:Vendor\\Checkout::read",
+                                                "callee", "php:\\Vendor\\Checkout::COMMIT"),
+                                        Map.of("caller", "php:vendor\\checkout::read",
+                                                "callee", "php:file:Checkout.php")),
+                                "response", Map.of(), "databaseChanges", List.of())))));
+        AppFixture.Run imported = AppFixture.run(work, "record-run", "entry:checkout", file.toString(),
+                "--db", database.toString());
+        assertRun(imported);
+        String server = start("runtime-php-casing", database);
+        JsonNode comparison = okJson(get(server, "/api/runs?url=" + q("entry:checkout")))
+                .path("reports").get(0).path("cases").get(0).path("calls");
+        assertEquals(2, comparison.size());
+        assertEquals("matched", comparison.get(0).path("status").asString());
+        assertEquals("matched", comparison.get(1).path("status").asString());
+        assertEquals("php:file:Checkout.php", comparison.get(1).path("callee").asString());
     }
 
     @Test
