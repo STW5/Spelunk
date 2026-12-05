@@ -19,6 +19,11 @@ final class SourceFiles {
     private SourceFiles() {}
 
     static List<Path> find(Path root, Predicate<Path> matches, List<String> diagnostics) throws IOException {
+        return find(root, matches, diagnostics, Set.of());
+    }
+
+    static List<Path> find(Path root, Predicate<Path> matches, List<String> diagnostics, Set<String> excluded)
+            throws IOException {
         List<Path> files = new ArrayList<>();
         Set<String> skipped = new TreeSet<>();
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
@@ -26,7 +31,8 @@ final class SourceFiles {
             public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attrs) {
                 String name = directory.equals(root) ? "" : directory.getFileName().toString();
                 boolean testSource = name.equals("test") && directory.getParent().endsWith("src");
-                if (name.startsWith(".") || GENERATED_DIRECTORIES.contains(name) || testSource) {
+                if (name.startsWith(".") || GENERATED_DIRECTORIES.contains(name) || excluded.contains(name)
+                        || testSource) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 return FileVisitResult.CONTINUE;

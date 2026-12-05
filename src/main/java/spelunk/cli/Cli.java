@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.ApplicationArguments;
@@ -20,12 +21,12 @@ import tools.jackson.databind.json.JsonMapper;
  * or 2 (usage).
  *
  * <pre>
- * spelunk scan &lt;root&gt;      [--db spelunk.db]   analyze sources and persist the graph
+ * spelunk scan &lt;root&gt;      [--db spelunk.db] [--entry name=SymbolId]  persist the graph
  * spelunk routes              [--db ...]          stored scan summary and route list
  * spelunk flow &lt;url&gt;        [--db ...] [--tree] get_api_flow
  * spelunk table &lt;name&gt;      [--db ...]          find_table_usage
  * spelunk impact &lt;method&gt;   [--db ...]          impact_of_change
- * spelunk extract-rules &lt;url&gt; [--db ...]          extract and save rules for one route with Claude
+ * spelunk analyze &lt;selector&gt; [--db ...]      extract and save model findings for one entry point
  * spelunk verify-rules &lt;url&gt; &lt;mapping.json&gt; &lt;observations.json&gt; [--db ...]
  *                                                 record characterization results against stored rules
  * spelunk rules &lt;url&gt;       [--db ...]          get_business_rules (stored rules)
@@ -43,20 +44,25 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
     static final String USAGE = String.join("\n",
             "usage: spelunk <command> [args] [--db <file>]",
             "  web [Spring options] start the HTTP dashboard",
-            "  scan <root>          analyze a Java/MyBatis source tree and persist the graph",
-            "  routes               stored scan summary and extracted routes",
-            "  flow <url> [--tree]  API call flow, SQL and tables (get_api_flow)",
+            "  scan <root>          scan Java/MyBatis and registered PHP source entries",
+            "  routes               stored scan summary and entry points",
+            "  flow <selector> [--tree]  call flow, SQL and tables",
             "  table <name>         routes that read/write a table (find_table_usage)",
             "  impact <method>      routes affected by a method or SQL ID change (impact_of_change)",
-            "  extract-rules <url>  send reachable source evidence to Claude and store the rules for one API",
+            "  analyze <selector>   send reachable code to the configured model and save its findings",
+            "  extract-rules <selector>  alias for analyze",
             "  verify-rules <url> <mapping.json> <observations.json>",
             "                       compare characterization observations with stored rules and save the result",
-            "  rules <url>          stored business rules (get_business_rules)",
+            "  rules <selector>     stored business rules",
+            "  record-run <selector> <observations.json>  compare and save a recorded run",
+            "  runs <selector>      read a saved run comparison",
             "  diagnostics          analyzer and query diagnostics",
             "  usage                MCP usage summary (who/tool/count; arguments are never stored)",
             "  mcp                  run the MCP server on stdio",
             "options:",
-            "  --db <file>          SQLite store (default: " + DEFAULT_DB + ")");
+            "  --db <file>          SQLite store (default: " + DEFAULT_DB + ")",
+            "  --entry <alias=SymbolId>  register a Java method, php:<callable>, or php:file:<relative-path>",
+            "                       use entry:<alias> as its selector, or an HTTP method and path");
 
     private final SpelunkService service;
     private final McpStdioServer mcp;
@@ -82,6 +88,7 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
     int run(String[] argv, PrintStream out, PrintStream err) {
         List<String> positional = new ArrayList<>();
         Path db = Path.of(DEFAULT_DB);
+        Map<String, String> entries = new LinkedHashMap<>();
         boolean tree = false;
         for (int i = 0; i < argv.length; i++) {
             String a = argv[i];
@@ -92,6 +99,19 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
                 db = Path.of(argv[++i]);
             } else if (a.startsWith("--db=")) {
                 db = Path.of(a.substring("--db=".length()));
+            } else if (a.equals("--entry") || a.startsWith("--entry=")) {
+                if (a.equals("--entry") && (i + 1 >= argv.length || argv[i + 1].startsWith("--"))) {
+                    return usage(err, "--entry needs alias=SymbolId");
+                }
+                String registration = a.equals("--entry") ? argv[++i] : a.substring("--entry=".length());
+                int separator = registration.indexOf('=');
+                if (separator <= 0 || separator == registration.length() - 1) {
+                    return usage(err, "--entry needs alias=SymbolId");
+                }
+                String alias = registration.substring(0, separator).strip();
+                if (entries.putIfAbsent(alias, registration.substring(separator + 1).strip()) != null) {
+                    return usage(err, "duplicate entry alias: " + alias);
+                }
             } else if (a.equals("--tree")) {
                 tree = true;
             } else if (a.equals("-h") || a.equals("--help") || a.equals("help")) {
@@ -107,16 +127,19 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
             return usage(err, "missing command");
         }
         String command = positional.get(0);
+        if (!entries.isEmpty() && !command.equals("scan")) {
+            return usage(err, "--entry is available only with scan");
+        }
         List<String> rest = positional.subList(1, positional.size());
         try {
             switch (command) {
                 case "scan":
-                    return emit(out, service.scan(Path.of(one(rest, "root")), db));
+                    return emit(out, service.scan(Path.of(one(rest, "root")), db, entries));
                 case "routes":
                     none(rest);
                     return emit(out, service.summary(db));
                 case "flow": {
-                    SpelunkService.Result r = service.apiFlow(db, one(rest, "url"));
+                    SpelunkService.Result r = service.apiFlow(db, one(rest, "selector"));
                     if (tree) {
                         printTree(out, r);
                         return 0;
@@ -128,9 +151,16 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
                 case "impact":
                     return emit(out, service.impact(db, one(rest, "method")));
                 case "rules":
-                    return emit(out, service.businessRules(db, one(rest, "url")));
-                case "extract-rules":
-                    return emit(out, service.extractRules(db, one(rest, "url")));
+                    return emit(out, service.businessRules(db, one(rest, "selector")));
+                case "analyze", "extract-rules":
+                    return emit(out, service.extractRules(db, one(rest, "selector")));
+                case "record-run":
+                    if (rest.size() != 2) {
+                        throw new UsageException("expected <selector> <observations.json>");
+                    }
+                    return emit(out, service.recordRun(db, rest.get(0), Path.of(rest.get(1))));
+                case "runs":
+                    return emit(out, service.runtimeRuns(db, one(rest, "selector")));
                 case "verify-rules": {
                     if (rest.size() != 3) {
                         throw new UsageException("expected <url> <mapping.json> <observations.json>");
@@ -171,7 +201,7 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
     private static void printTree(PrintStream out, SpelunkService.Result r) {
         List<Object> flows = (List<Object>) r.body().get("flows");
         if (flows.isEmpty()) {
-            out.println("no route matched " + r.body().get("url"));
+            out.println("no entry point matched " + r.body().get("url"));
             return;
         }
         for (Object f : flows) {

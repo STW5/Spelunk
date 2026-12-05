@@ -61,7 +61,7 @@ public final class Queries {
         }
         indexSql(nullSafe(report.sql()));
         for (Analysis.Route route : routes) {
-            if (isMethodId(route.methodId())) {
+            if (isSourceSymbol(route.methodId())) {
                 knownMethods.add(route.methodId());
             } else {
                 diagnostics.add("queries: route " + describe(route) + " has unparseable handler '"
@@ -78,7 +78,8 @@ public final class Queries {
     }
 
     /**
-     * Flows for every route matching {@code path}. Accepts an optional HTTP method prefix
+     * Flows for every route matching {@code path}. A selector starting with {@code entry:} matches a
+     * registered Java entry point exactly. For HTTP routes, accepts an optional HTTP method prefix
      * ({@code "POST /orders/1"}), absolute URLs, trailing slashes, ;jsessionid and query strings.
      * Literal path matches win over pattern matches ({@code {id}}, {@code *}, {@code **}). Route
      * variants that differ only in query keys (e.g. Stripes {@code ?viewCategory}) are all
@@ -174,11 +175,11 @@ public final class Queries {
                 continue;
             }
             outgoing.computeIfAbsent(call.callerId(), k -> new ArrayList<>()).add(call);
-            if (isMethodId(call.callerId())) {
+            if (isSourceSymbol(call.callerId())) {
                 knownMethods.add(call.callerId());
             }
             String callee = call.calleeId();
-            if (isMethodId(callee)) {
+            if (isSourceSymbol(callee)) {
                 knownMethods.add(callee);
             } else if (callee == null || !sqlById.containsKey(callee)) {
                 diagnostics.add("queries: unresolved callee '" + callee + "' from " + call.callerId()
@@ -192,7 +193,9 @@ public final class Queries {
     private void linkSql() {
         Map<String, List<String>> methodsByKey = new LinkedHashMap<>();
         for (String method : knownMethods) {
-            methodsByKey.computeIfAbsent(sqlKey(method), k -> new ArrayList<>()).add(method);
+            if (isMethodId(method)) {
+                methodsByKey.computeIfAbsent(sqlKey(method), k -> new ArrayList<>()).add(method);
+            }
         }
         for (Map.Entry<String, List<String>> e : methodsByKey.entrySet()) {
             List<Analysis.Sql> sqls = sqlById.get(e.getKey());
@@ -221,7 +224,7 @@ public final class Queries {
     private Flow computeFlow(Analysis.Route route) {
         Set<Analysis.Call> calls = new LinkedHashSet<>();
         Set<Analysis.Sql> sqls = new LinkedHashSet<>();
-        if (!isMethodId(route.methodId())) {
+        if (!isSourceSymbol(route.methodId())) {
             return new Flow(route, List.of(), List.of());
         }
         Set<String> visited = new HashSet<>();
@@ -241,7 +244,7 @@ public final class Queries {
                 if (direct != null && direct.size() == 1) {
                     sqls.add(direct.get(0));
                 }
-                if (isMethodId(callee) && visited.add(callee)) {
+                if (isSourceSymbol(callee) && visited.add(callee)) {
                     queue.add(callee);
                 }
             }
@@ -256,6 +259,13 @@ public final class Queries {
             return List.of();
         }
         String input = rawInput.trim();
+        if (input.startsWith(Analysis.ENTRY_PREFIX)) {
+            return routes.stream().filter(route -> route.methodEntry() && input.equals(route.path())).toList();
+        }
+        return matchHttpRoutes(input);
+    }
+
+    private List<Analysis.Route> matchHttpRoutes(String input) {
         String httpMethod = null;
         java.util.regex.Matcher m = HTTP_METHOD_PREFIX.matcher(input);
         if (m.matches() && !m.group(1).contains("/")) {
@@ -267,7 +277,7 @@ public final class Queries {
         List<Analysis.Route> literal = new ArrayList<>();
         List<Analysis.Route> pattern = new ArrayList<>();
         for (Analysis.Route route : routes) {
-            if (route.path() == null || !methodMatches(httpMethod, route.httpMethod())) {
+            if (route.path() == null || route.methodEntry() || !methodMatches(httpMethod, route.httpMethod())) {
                 continue;
             }
             ParsedPath candidate = ParsedPath.parse(route.path());
@@ -401,6 +411,9 @@ public final class Queries {
             return targets;
         }
         String id = raw.trim();
+        if (Analysis.isPhpSymbol(id)) {
+            id = PhpFlow.normalize(id);
+        }
         if (knownMethods.contains(id)) {
             targets.add(id);
             return targets;
@@ -425,7 +438,7 @@ public final class Queries {
         }
         String wanted = simpleSignature(id);
         for (String method : knownMethods) {
-            if (simpleSignature(method).equals(wanted)) {
+            if (isMethodId(method) && simpleSignature(method).equals(wanted)) {
                 targets.add(method);
             }
         }
@@ -478,6 +491,11 @@ public final class Queries {
 
     // ---------------------------------------------------------------- tables
 
+    /** Applies the same case, quoting and qualification rules as table usage lookup. */
+    public static boolean sameTableName(String observed, String analyzed) {
+        return tableMatches(tableSegments(observed), tableSegments(analyzed));
+    }
+
     private static List<String> tableSegments(String table) {
         if (table == null) {
             return List.of();
@@ -510,12 +528,16 @@ public final class Queries {
     // ---------------------------------------------------------------- helpers
 
     public static boolean isMethodId(String id) {
-        if (id == null) {
+        if (id == null || Analysis.isPhpSymbol(id)) {
             return false;
         }
         int hash = id.indexOf('#');
         int open = id.indexOf('(', hash + 1);
         return hash > 0 && open > hash + 1 && id.endsWith(")");
+    }
+
+    public static boolean isSourceSymbol(String id) {
+        return isMethodId(id) || Analysis.isPhpSymbol(id);
     }
 
     public static String sqlKey(String methodId) {

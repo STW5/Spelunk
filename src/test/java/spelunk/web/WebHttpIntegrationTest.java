@@ -5,8 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static spelunk.testing.AppFixture.CONTROLLER;
 import static spelunk.testing.AppFixture.MAPPER;
+import static spelunk.testing.AppFixture.SERVICE;
 
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -17,9 +20,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
@@ -213,6 +219,206 @@ class WebHttpIntegrationTest {
         HttpResponse<String> page = get(ready, "/");
         assertEquals(200, page.statusCode());
         assertTrue(page.headers().firstValue("Content-Type").orElse("").startsWith("text/html"), page.headers()::toString);
+    }
+
+    @Test
+    void comparesRecordedRuntimeAndAnalysisThroughTheJarAndKeepsObservationsOnTheirScan() throws Exception {
+        String selector = "POST /pets/{id}/adopt";
+        String handler = CONTROLLER + "#adopt(int,java.lang.String)";
+        String knownCall = SERVICE + "#adopt(int,java.lang.String)";
+        Path database = work.resolve("observed-pets.db");
+        String source = work.resolve("petshop").toString();
+        assertRun(AppFixture.run(work, "scan", source, "--db", database.toString()));
+        String server = start("observations", database, "--spelunk.web.default-project=observed",
+                "--spelunk.web.projects.observed.database=" + database,
+                "--spelunk.web.projects.unobserved.database=" + db);
+        String query = "/api/runs?project=observed&url=" + q(selector);
+        assertEquals("not_recorded", okJson(get(server, query)).path("status").asString());
+        assertEquals("no_match", okJson(get(server, "/api/runs?project=observed&url=" + q("GET /unknown")))
+                .path("status").asString());
+
+        Path observations = work.resolve("observations.json");
+        var known = Map.of("caller", handler, "callee", knownCall);
+        var measured = Map.of("id", "first-adoption",
+                "calls", List.of(known, known, Map.of("caller", knownCall, "callee", "demo.pets.Hook#dispatch()")),
+                "response", Map.of("httpStatus", 201, "view", "adopted"),
+                "databaseChanges", List.of(Map.of("table", "[team].[Adoption]", "operation", "insert", "rows", 1),
+                        Map.of("table", "adoption", "operation", "delete", "rows", 0),
+                        Map.of("table", "tracking", "operation", "insert", "rows", 1)));
+        var observation = new LinkedHashMap<>(Map.of(
+                "scanId", new Store().scanId(database), "handler", handler, "suite", "synthetic-adoption",
+                "sourceRevision", "fixture-v1", "cases", List.of(measured)));
+        Files.writeString(observations, JSON.writeValueAsString(observation));
+        assertRun(AppFixture.run(work, "record-run", selector, observations.toString(), "--db", database.toString()));
+
+        JsonNode saved = okJson(get(server, query));
+        assertEquals("ready", saved.path("status").asString());
+        JsonNode report = saved.path("reports").get(0);
+        assertEquals(selector, report.path("selector").asString());
+        assertEquals(handler, report.path("handler").asString());
+        assertEquals("fixture-v1", report.path("sourceRevision").asString());
+        assertEquals("mybatis", report.path("databaseCoverage").asString());
+        assertEquals("insert", report.path("staticWriteOperations").path("ADOPTION").get(0).asString());
+        JsonNode run = report.path("cases").get(0);
+        assertEquals(201, run.path("response").path("httpStatus").asInt());
+        var byStatus = new LinkedHashMap<String, JsonNode>();
+        run.path("calls").forEach(call -> byStatus.put(call.path("status").asString(), call));
+        assertEquals(2, byStatus.get("matched").path("observedCount").asInt());
+        assertTrue(byStatus.get("matched").path("locations").get(0).asString().contains("PetController.java"));
+        assertEquals("demo.pets.Hook#dispatch()", byStatus.get("observed_only").path("callee").asString());
+        assertEquals(0, byStatus.get("static_only").path("observedCount").asInt());
+        assertEquals("static_write", run.path("databaseChanges").get(0).path("status").asString());
+        assertEquals("static_table_only", run.path("databaseChanges").get(1).path("status").asString());
+        assertEquals("not_in_static_writes", run.path("databaseChanges").get(2).path("status").asString());
+        assertEquals("not_recorded", okJson(get(server, "/api/runs?project=unobserved&url=" + q(selector)))
+                .path("status").asString());
+        errorJson(get(server, "/api/runs?project=other&url=" + q(selector)), 404);
+
+        observation.put("handler", "demo.pets.OtherController#apply()");
+        Files.writeString(observations, JSON.writeValueAsString(observation));
+        AppFixture.Run wrong = AppFixture.run(work, "record-run", selector, observations.toString(),
+                "--db", database.toString());
+        assertEquals(1, wrong.exit(), wrong.err());
+        assertTrue(wrong.err().contains("handler must match"), wrong.err());
+        assertEquals(saved, okJson(get(server, query)));
+
+        observation.put("handler", handler);
+        Files.writeString(observations, JSON.writeValueAsString(observation));
+        assertRun(AppFixture.run(work, "scan", source, "--db", database.toString()));
+        assertEquals("not_recorded", okJson(get(server, query)).path("status").asString());
+        AppFixture.Run stale = AppFixture.run(work, "record-run", selector, observations.toString(),
+                "--db", database.toString());
+        assertEquals(1, stale.exit(), stale.err());
+        assertTrue(stale.err().contains("scanId does not match"), stale.err());
+    }
+
+    @Test
+    void keepsDifferentSelectorsForTheSameHandlerSeparate() throws Exception {
+        Path database = work.resolve("runtime-variants.db");
+        String handler = "demo.Search#find()";
+        var at = new Analysis.Location("Search.java", 1);
+        Store store = new Store();
+        store.save(database, new Analysis.Report(List.of(new Analysis.Route("GET", "/search?mode", handler, at),
+                new Analysis.Route("GET", "/search", handler, at)), List.of(), List.of(), List.of()), Map.of());
+        Path file = work.resolve("runtime-variants.json");
+        for (String selector : List.of("GET /search", "GET /search?mode")) {
+            Files.writeString(file, JSON.writeValueAsString(Map.of(
+                    "scanId", store.scanId(database), "handler", handler, "suite", selector,
+                    "sourceRevision", "fixture", "cases", List.of(
+                            Map.of("id", "result", "calls", List.of(), "response", Map.of(),
+                                    "databaseChanges", List.of())))));
+            assertRun(AppFixture.run(work, "record-run", selector, file.toString(), "--db", database.toString()));
+        }
+        String server = start("runtime-variants", database);
+        JsonNode reports = okJson(get(server, "/api/runs?url=" + q("GET /search"))).path("reports");
+        assertEquals(2, reports.size());
+        for (JsonNode variant : reports) {
+            assertEquals(handler, variant.path("handler").asString());
+            assertEquals(variant.path("selector").asString(), variant.path("suite").asString());
+        }
+        assertEquals(1, okJson(get(server, "/api/runs?url=" + q("GET /search?mode"))).path("reports").size());
+    }
+
+    @Test
+    void matchesRuntimePhpCasingWhilePreservingPhpFilePaths() throws Exception {
+        Path database = work.resolve("runtime-php-casing.db");
+        Path file = work.resolve("runtime-php-casing.json");
+        String handler = "php:vendor\\checkout::read";
+        var at = new Analysis.Location("Checkout.php", 4);
+        Store store = new Store();
+        store.save(database, new Analysis.Report(List.of(new Analysis.Route("METHOD", "entry:checkout", handler, at)),
+                List.of(new Analysis.Call(handler, "php:vendor\\checkout::commit", at),
+                        new Analysis.Call(handler, "php:file:Checkout.php", at)), List.of(), List.of()), Map.of());
+        Files.writeString(file, JSON.writeValueAsString(Map.of(
+                "scanId", store.scanId(database), "handler", "php:\\Vendor\\Checkout::Read",
+                "suite", "trace", "sourceRevision", "fixture", "cases", List.of(
+                        Map.of("id", "success",
+                                "calls", List.of(
+                                        Map.of("caller", "php:Vendor\\Checkout::read",
+                                                "callee", "php:\\Vendor\\Checkout::COMMIT"),
+                                        Map.of("caller", "php:vendor\\checkout::read",
+                                                "callee", "php:file:Checkout.php")),
+                                "response", Map.of(), "databaseChanges", List.of())))));
+        AppFixture.Run imported = AppFixture.run(work, "record-run", "entry:checkout", file.toString(),
+                "--db", database.toString());
+        assertRun(imported);
+        String server = start("runtime-php-casing", database);
+        JsonNode comparison = okJson(get(server, "/api/runs?url=" + q("entry:checkout")))
+                .path("reports").get(0).path("cases").get(0).path("calls");
+        assertEquals(2, comparison.size());
+        assertEquals("matched", comparison.get(0).path("status").asString());
+        assertEquals("matched", comparison.get(1).path("status").asString());
+        assertEquals("php:file:Checkout.php", comparison.get(1).path("callee").asString());
+    }
+
+    @Test
+    void tcpEntryRoundTripsThroughTheModelApiAndDashboard() throws Exception {
+        String selector = "entry:tcp-quote";
+        Path source = Path.of("examples/tcp-legacy").toAbsolutePath();
+        Path database = work.resolve("tcp.db");
+        assertRun(AppFixture.run(work, Map.of("SPELUNK_LLM_PROVIDER", "openai-compatible",
+                        "SPELUNK_LLM_MODEL", "", "SPELUNK_LLM_API_KEY", ""),
+                "scan", source.toString(), "--db", database.toString(),
+                "--entry", "tcp-quote=example.legacy.LegacyListener#readRequest(java.net.Socket)"));
+        String server = start("tcp", database);
+        JsonNode entries = okJson(get(server, "/api/routes")).path("routes");
+        assertEquals(1, entries.size());
+        JsonNode entry = entries.get(0);
+        assertEquals("method", entry.path("kind").asString());
+        assertEquals(selector, entry.path("selector").asString());
+        assertFalse(entry.has("httpMethod"));
+        String flowQuery = "/api/flow?url=" + q(selector);
+        JsonNode flow = okJson(get(server, flowQuery)).path("flows").get(0);
+        String calls = flow.path("calls").toString();
+        assertTrue(calls.contains("LegacyListener#dispatch(int,int)"), calls);
+        assertTrue(calls.contains("QuoteCalculator#total(int)"), calls);
+
+        String rulesQuery = "/api/rules?url=" + q(selector);
+        assertEquals("not_extracted", okJson(get(server, rulesQuery)).path("status").asString());
+        AtomicReference<JsonNode> modelRequest = new AtomicReference<>();
+        AtomicBoolean invalidCitation = new AtomicBoolean();
+        HttpServer model = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        model.createContext("/v1/chat/completions", exchange -> {
+            try (exchange) {
+                modelRequest.set(JSON.readTree(exchange.getRequestBody()));
+                var finding = Map.of("type", "branch", "subject", "command", "condition", "command == 0x21",
+                        "outcome", "calculate a quote", "evidence",
+                        List.of(Map.of("sourceId", "E2", "line", invalidCitation.get() ? 9999 : 21)));
+                String content = JSON.writeValueAsString(Map.of("rules", List.of(finding)));
+                byte[] response = JSON.writeValueAsBytes(Map.of("choices", List.of(
+                        Map.of("finish_reason", "stop", "message", Map.of("content", content)))));
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        model.start();
+        try {
+            var env = Map.of("SPELUNK_LLM_PROVIDER", "openai-compatible", "SPELUNK_LLM_MODEL", "fixture-model",
+                    "SPELUNK_LLM_API_KEY", "fixture-token",
+                    "SPELUNK_LLM_ENDPOINT", "http://127.0.0.1:" + model.getAddress().getPort() + "/v1/chat/completions");
+            assertRun(AppFixture.run(work, env, "analyze", selector, "--db", database.toString()));
+            JsonNode request = modelRequest.get();
+            assertEquals("fixture-model", request.path("model").asString());
+            String messages = request.path("messages").toString();
+            assertTrue(messages.contains("readUnsignedByte") && messages.contains("command == 0x21")
+                    && messages.contains("units * 15"), messages);
+            JsonNode saved = okJson(get(server, rulesQuery));
+            assertEquals("openai-compatible:fixture-model", saved.path("extractions").get(0).path("model").asString());
+            JsonNode finding = saved.path("rules").get(0);
+            assertEquals("extracted", finding.path("status").asString());
+            JsonNode evidence = finding.path("evidence").get(0);
+            assertEquals("LegacyListener.java", evidence.path("file").asString());
+            assertEquals(21, evidence.path("line").asInt());
+
+            invalidCitation.set(true);
+            AppFixture.Run rejected = AppFixture.run(work, env, "analyze", selector, "--db", database.toString());
+            assertEquals(1, rejected.exit(), rejected.err());
+            assertTrue(rejected.err().contains("evidence points outside the submitted source"), rejected.err());
+            assertEquals(saved, okJson(get(server, rulesQuery)));
+        } finally {
+            model.stop(0);
+        }
     }
 
     @Test

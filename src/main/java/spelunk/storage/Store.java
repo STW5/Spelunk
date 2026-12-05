@@ -75,17 +75,19 @@ public class Store {
         "CREATE INDEX sql_tables_name ON sql_tables(table_name)",
     };
     private static final String RULES_TABLE = "business_rules";
+    private static final String RUNS_TABLE = "runtime_runs";
     private static final String[] GRAPH_TABLES =
-            {"meta", "routes", "calls", "sql_statements", "sql_tables", "diagnostics", RULES_TABLE};
+            {"meta", "routes", "calls", "sql_statements", "sql_tables", "diagnostics", RULES_TABLE, RUNS_TABLE};
     private static final String USAGE_TABLE = "mcp_usage";
     private static final Set<String> KNOWN_TABLES =
-            Set.of("meta", "routes", "calls", "sql_statements", "sql_tables", "diagnostics", USAGE_TABLE, RULES_TABLE);
+            Set.of("meta", "routes", "calls", "sql_statements", "sql_tables", "diagnostics",
+                    USAGE_TABLE, RULES_TABLE, RUNS_TABLE);
 
     private static final String USAGE_DDL = "CREATE TABLE IF NOT EXISTS mcp_usage ("
             + "id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, local_user TEXT, client_name TEXT,"
             + " client_version TEXT, tool TEXT NOT NULL, result_count INTEGER NOT NULL, error INTEGER NOT NULL)";
-    private static final String RULES_DDL = """
-            CREATE TABLE IF NOT EXISTS business_rules (
+    private static final String ROUTE_PAYLOAD_DDL = """
+            CREATE TABLE IF NOT EXISTS %s (
                 scan_id TEXT NOT NULL, http_method TEXT NOT NULL, path TEXT NOT NULL,
                 method_id TEXT NOT NULL, payload TEXT NOT NULL,
                 PRIMARY KEY (scan_id, http_method, path, method_id)
@@ -226,16 +228,26 @@ public class Store {
 
     /** Stores one extraction against the scan that supplied its source. */
     public void saveRules(Path db, String expectedScan, Analysis.Route route, String payload) throws IOException {
-        writeRules(db, expectedScan, c -> {
+        saveRoutePayload(db, expectedScan, route, RULES_TABLE, payload);
+    }
+
+    /** Saves the latest observation for the exact route and scan. */
+    public void saveRun(Path db, String expectedScan, Analysis.Route route, String payload) throws IOException {
+        saveRoutePayload(db, expectedScan, route, RUNS_TABLE, payload);
+    }
+
+    private void saveRoutePayload(Path db, String expectedScan, Analysis.Route route, String table, String payload)
+            throws IOException {
+        writeForScan(db, expectedScan, c -> {
             try (Statement st = c.createStatement()) {
-                st.execute(RULES_DDL);
+                st.execute(ROUTE_PAYLOAD_DDL.formatted(table));
             }
             try (PreparedStatement ps = c.prepareStatement("""
-                    INSERT INTO business_rules (scan_id, http_method, path, method_id, payload)
+                    INSERT INTO %s (scan_id, http_method, path, method_id, payload)
                     VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT (scan_id, http_method, path, method_id)
                     DO UPDATE SET payload = excluded.payload
-                    """)) {
+                    """.formatted(table))) {
                 bindRuleRoute(ps, 1, expectedScan, route);
                 ps.setString(5, payload);
                 ps.executeUpdate();
@@ -246,7 +258,7 @@ public class Store {
     /** Keeps a verification tied to the exact extraction that was compared. */
     public void replaceRules(Path db, String expectedScan, Analysis.Route route, String previous, String payload)
             throws IOException {
-        writeRules(db, expectedScan, c -> {
+        writeForScan(db, expectedScan, c -> {
             try (PreparedStatement ps = c.prepareStatement("""
                     UPDATE business_rules SET payload = ?
                     WHERE scan_id = ? AND http_method = ? AND path = ? AND method_id = ? AND payload = ?
@@ -262,11 +274,11 @@ public class Store {
     }
 
     @FunctionalInterface
-    private interface RuleWrite {
+    private interface ScanWrite {
         void run(Connection connection) throws SQLException, IOException;
     }
 
-    private void writeRules(Path db, String expectedScan, RuleWrite update) throws IOException {
+    private void writeForScan(Path db, String expectedScan, ScanWrite update) throws IOException {
         if (!Files.isRegularFile(db)) {
             throw new IOException(noStore(db));
         }
@@ -282,23 +294,33 @@ public class Store {
                 throw e;
             }
         } catch (SQLException e) {
-            throw new IOException("failed to save rules to " + db + ": " + e.getMessage(), e);
+            throw new IOException("failed to save data for the current scan in " + db + ": " + e.getMessage(), e);
         }
     }
 
     public Map<Analysis.Route, String> loadRules(Path db, String expectedScan, List<Analysis.Route> routes) throws IOException {
+        return loadRoutePayloads(db, expectedScan, routes, RULES_TABLE);
+    }
+
+    public Map<Analysis.Route, String> loadRuns(Path db, String expectedScan, List<Analysis.Route> routes)
+            throws IOException {
+        return loadRoutePayloads(db, expectedScan, routes, RUNS_TABLE);
+    }
+
+    private Map<Analysis.Route, String> loadRoutePayloads(Path db, String expectedScan, List<Analysis.Route> routes,
+                                                           String table) throws IOException {
         if (!Files.isRegularFile(db)) {
             throw new IOException(noStore(db));
         }
-        return readTransaction(db, "load rules from", c -> {
+        return readTransaction(db, "load scan data from", c -> {
             StoreInfo info = requireCurrent(c, db);
             requireScan(c, expectedScan);
             Map<Analysis.Route, String> out = new LinkedHashMap<>();
-            if (info.tables().contains(RULES_TABLE)) {
+            if (info.tables().contains(table)) {
                 try (PreparedStatement ps = c.prepareStatement("""
-                        SELECT payload FROM business_rules
+                        SELECT payload FROM %s
                         WHERE scan_id = ? AND http_method = ? AND path = ? AND method_id = ?
-                        """)) {
+                        """.formatted(table))) {
                     for (Analysis.Route route : routes) {
                         bindRuleRoute(ps, 1, expectedScan, route);
                         try (ResultSet rs = ps.executeQuery()) {
@@ -325,7 +347,7 @@ public class Store {
         try (Statement st = c.createStatement();
              ResultSet rs = st.executeQuery("SELECT value FROM meta WHERE key = 'scan_id'")) {
             if (!rs.next() || !expected.equals(rs.getString(1))) {
-                throw new IOException("analysis changed while reading or extracting rules; retry against the current scan");
+                throw new IOException("analysis changed during the operation; retry against the current scan");
             }
         }
     }

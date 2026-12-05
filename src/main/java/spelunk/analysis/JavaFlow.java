@@ -89,8 +89,9 @@ import java.util.TreeSet;
  * varargs are written {@code []}. Callee IDs for SqlSession-style calls with a constant first
  * argument are the statement ID string itself (for example {@code ns.Mapper.select}).
  *
- * <p><b>Relevance.</b> Only methods of <i>component</i> types are scanned as callers and only calls
- * into component types become edges. A source type is a component when it carries a Spring/MyBatis
+ * <p><b>Relevance.</b> A scan with registered Java entry points includes methods on all indexed
+ * source types. In an HTTP-only scan, only methods of <i>component</i> types are scanned as callers
+ * and only calls into component types become edges. A source type is a component when it carries a Spring/MyBatis
  * stereotype ({@code @Controller}, {@code @RestController}, {@code @Service}, {@code @Repository},
  * {@code @Component}, {@code @Mapper}), when its simple name (minus a trailing {@code Impl}) ends with
  * Controller/Service/Dao/DAO/Mapper/Repository/Facade, or when it is a source supertype or subtype
@@ -116,13 +117,19 @@ public final class JavaFlow {
 
     public static void scan(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls,
                             List<String> diagnostics) throws IOException {
-        new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics).run(null);
+        scan(root, routes, calls, diagnostics, Map.of());
+    }
+
+    static void scan(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls,
+                     List<String> diagnostics, Map<String, String> entries) throws IOException {
+        new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics, entries).run(null);
     }
 
     /** Extracts the graph and requested evidence from the same parsed Java text. */
     static Map<String, MethodSource> scanWithSources(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls,
-                                                     List<String> diagnostics, Set<String> methods) throws IOException {
-        Scanner scanner = new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics);
+                                                     List<String> diagnostics, Set<String> methods,
+                                                     Map<String, String> entries) throws IOException {
+        Scanner scanner = new Scanner(root.toAbsolutePath().normalize(), routes, calls, diagnostics, entries);
         Map<String, String> texts = new HashMap<>();
         scanner.run(texts);
         return scanner.methodSources(methods, texts);
@@ -134,7 +141,7 @@ public final class JavaFlow {
      * {@code text} is exactly that range, so a neighbor declared on the same line is excluded.
      */
     record MethodSource(String id, String file, int line, int column, int lastLine, int lastColumn,
-                        boolean hasBody, String text) {}
+                        boolean hasBody, String text) implements Analysis.SourceSymbol {}
 
     /**
      * Looks up the requested method IDs (as {@link #scan} writes them) among the same source files
@@ -143,7 +150,7 @@ public final class JavaFlow {
      */
     static Map<String, MethodSource> methodSources(Path root, Set<String> ids, List<String> diagnostics)
             throws IOException {
-        return new Scanner(root.toAbsolutePath().normalize(), new ArrayList<>(), new ArrayList<>(), diagnostics)
+        return new Scanner(root.toAbsolutePath().normalize(), new ArrayList<>(), new ArrayList<>(), diagnostics, Map.of())
                 .methodSources(ids);
     }
 
@@ -272,19 +279,24 @@ public final class JavaFlow {
         private final List<Analysis.Route> routes;
         private final List<Analysis.Call> calls;
         private final List<String> diagnostics;
+        private final Map<String, String> entries;
         private final Map<String, TypeInfo> types = new LinkedHashMap<>();
         private final Map<TypeDeclaration<?>, TypeInfo> byDecl = new HashMap<>();
         private final Map<String, MethodInfo> methodsById = new HashMap<>();
+        private final Set<String> duplicateTypes = new HashSet<>();
+        private final Set<String> duplicateMethods = new HashSet<>();
         private final Map<String, List<TypeInfo>> bySimpleName = new HashMap<>();
-        private final Set<String> componentMethodNames = new HashSet<>();
+        private final Set<String> includedMethodNames = new HashSet<>();
         private final Set<Analysis.Call> emitted = new HashSet<>();
         private final Map<String, Boolean> jdkTypeCache = new HashMap<>();
 
-        Scanner(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls, List<String> diagnostics) {
+        Scanner(Path root, List<Analysis.Route> routes, List<Analysis.Call> calls, List<String> diagnostics,
+                Map<String, String> entries) {
             this.root = root;
             this.routes = routes;
             this.calls = calls;
             this.diagnostics = diagnostics;
+            this.entries = entries;
         }
 
         void run(Map<String, String> texts) throws IOException {
@@ -305,16 +317,54 @@ public final class JavaFlow {
                     }
                 }
             }
+            registerEntries();
             for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
                 for (TypeDeclaration<?> td : e.getValue().findAll(TypeDeclaration.class)) {
                     TypeInfo t = byDecl.get(td);
-                    if (t != null && t.component) {
+                    if (t != null && included(t)) {
                         for (MethodInfo m : t.methods) {
                             extractCalls(t, m);
                         }
                     }
                 }
             }
+        }
+
+        private boolean included(TypeInfo type) {
+            return type.component || !entries.isEmpty();
+        }
+
+        private void registerEntries() throws IOException {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                String selector = Analysis.ENTRY_PREFIX + entry.getKey();
+                String id = entry.getValue();
+                MethodInfo method = methodsById.get(id);
+                if (method == null) {
+                    throw new IOException(selector + ": Java method not found: " + id + entryMethodHint(id));
+                }
+                if (duplicateTypes.contains(method.owner.fqn) || duplicateMethods.contains(id)) {
+                    throw new IOException(selector + ": Java method is declared more than once: " + id);
+                }
+                if (method.line < 1 || method.decl.getBody().isEmpty()) {
+                    throw new IOException(selector + ": use a Java method with a source body: " + id);
+                }
+                routes.add(new Analysis.Route(Analysis.METHOD_ENTRY, selector, id,
+                        new Analysis.Location(method.owner.file, method.line)));
+            }
+        }
+
+        private String entryMethodHint(String id) {
+            int hash = id == null ? -1 : id.indexOf('#');
+            if (hash > 0) {
+                int open = id.indexOf('(', hash);
+                String stem = open < 0 ? id : id.substring(0, open);
+                List<String> candidates = methodsById.keySet().stream()
+                        .filter(candidate -> candidate.startsWith(stem + "(")).sorted().limit(8).toList();
+                if (!candidates.isEmpty()) {
+                    return ". Matching declarations: " + String.join(", ", candidates);
+                }
+            }
+            return ". Use the fully qualified declaring type and exact signature, such as example.Handler#receive(int)";
         }
 
         /**
@@ -441,6 +491,7 @@ public final class JavaFlow {
                 if (types.containsKey(fqn.get())) {
                     diag("DUPLICATE_TYPE", rel, line(td), fqn.get() + " already declared in "
                             + types.get(fqn.get()).file + "; keeping the first");
+                    duplicateTypes.add(fqn.get());
                     continue;
                 }
                 TypeInfo t = new TypeInfo(fqn.get(), rel, td, isInterface, isAbstract);
@@ -517,7 +568,9 @@ public final class JavaFlow {
                 MethodInfo m = new MethodInfo(t.fqn + "#" + sig, t, md.getNameAsString(), sig, List.copyOf(params),
                         varargs, md.getBody().isEmpty(), resolveType(md.getType(), md), nameLine(md), md);
                 t.methods.add(m);
-                methodsById.putIfAbsent(m.id, m);
+                if (methodsById.putIfAbsent(m.id, m) != null) {
+                    duplicateMethods.add(m.id);
+                }
             }
         }
 
@@ -561,8 +614,8 @@ public final class JavaFlow {
                 }
             }
             for (TypeInfo t : types.values()) {
-                if (t.component) {
-                    t.methods.forEach(m -> componentMethodNames.add(m.name));
+                if (included(t)) {
+                    t.methods.forEach(m -> includedMethodNames.add(m.name));
                 }
             }
         }
@@ -958,7 +1011,7 @@ public final class JavaFlow {
             } else {
                 Scope s = scopeType(scopeExpr, t, caller.decl);
                 if (s.type == null) {
-                    if (componentMethodNames.contains(name)) {
+                    if (includedMethodNames.contains(name)) {
                         diag("UNRESOLVED_CALL", t.file, line, caller.id + " -> " + ref + ": receiver type unknown");
                     }
                     return;
@@ -984,23 +1037,23 @@ public final class JavaFlow {
         private void report(TypeInfo t, MethodInfo caller, Resolution r, String name, String text, int line) {
             switch (r.kind) {
                 case RESOLVED -> {
-                    if (r.method.owner.component) {
+                    if (included(r.method.owner)) {
                         emitDispatch(t, caller, r, line);
                     }
                 }
                 case NOT_FOUND -> {
-                    if (r.target != null && r.target.component) {
+                    if (r.target != null && included(r.target)) {
                         diag("UNRESOLVED_CALL", t.file, line, caller.id + " -> " + text + ": " + r.detail);
                     }
                 }
                 case AMBIGUOUS -> {
-                    if (r.target != null && r.target.component) {
+                    if (r.target != null && included(r.target)) {
                         diag("AMBIGUOUS_CALL", t.file, line, caller.id + " -> " + text + ": " + r.detail
                                 + "; candidates " + r.candidates.stream().map(MethodInfo::id).sorted().toList());
                     }
                 }
                 case UNKNOWN_SCOPE -> {
-                    if (componentMethodNames.contains(name)) {
+                    if (includedMethodNames.contains(name)) {
                         diag("UNRESOLVED_CALL", t.file, line, caller.id + " -> " + text + ": receiver type unknown");
                     }
                 }
@@ -1023,7 +1076,9 @@ public final class JavaFlow {
                 }
                 return;
             }
-            MethodInfo chosen = select(impls, r.via);
+            // Naming conventions can identify graph candidates, but do not establish injection in explicit-entry mode.
+            boolean springDispatch = entries.isEmpty();
+            MethodInfo chosen = springDispatch ? select(impls, r.via) : null;
             if (chosen != null) {
                 emit(caller.id, chosen.id, t.file, line);
                 return;
@@ -1034,7 +1089,7 @@ public final class JavaFlow {
             }
             diag("AMBIGUOUS_DISPATCH", t.file, line, caller.id + " -> " + m.id + ": "
                     + impls.size() + " source implementations " + impls.stream().map(i -> i.owner.fqn).toList()
-                    + " and no qualifier or @Primary selects one");
+                    + (springDispatch ? " and no qualifier or @Primary selects one" : " and the runtime target is unknown"));
         }
 
         private MethodInfo select(List<MethodInfo> impls, FieldInfo via) {
