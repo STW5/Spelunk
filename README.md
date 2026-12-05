@@ -73,6 +73,17 @@ java -jar build/libs/spelunk.jar rules entry:tcp-quote --db build/tcp.db
 
 새 규칙은 `extracted`로 저장됩니다. 테스트 기대값과 실제 관찰값을 비교한 뒤에 검증 판정이 붙습니다. 웹, `rules`, MCP 조회는 저장소를 읽습니다. `not_extracted`는 해당 진입점에 저장된 추출 결과가 없음을 뜻하며, 재스캔하면 해당 DB의 기존 규칙이 초기화됩니다. [규칙 검증 안내](docs/verification.md)
 
+## 실행 관찰 비교
+
+테스트 환경에서 실행한 케이스별 호출과 응답·DB 변경을 JSON으로 가져오면 웹의 **실행 비교** 탭에 표시됩니다. 같은 호출이 정적 분석과 실행 기록 양쪽에 있는지 확인하고, 한쪽에만 나타난 호출도 확인할 수 있습니다.
+
+```sh
+java -jar build/libs/spelunk.jar record-run entry:checkout build/runtime-observations.json --db build/runtime-demo.db
+java -jar build/libs/spelunk.jar runs entry:checkout --db build/runtime-demo.db
+```
+
+입력 형식과 판정의 의미는 [실행 관찰 가져오기](docs/verification.md#실행-관찰-가져오기), 실제 SQLite 예제는 [PHP 실행 비교 예제](docs/runtime-comparison-demo.md)에 있습니다.
+
 ## MCP로 조회
 
 ```sh

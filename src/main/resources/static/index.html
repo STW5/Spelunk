@@ -57,6 +57,7 @@
         <button role="tab" id="tab-flow" aria-controls="panel-flow" aria-selected="true" data-tab="flow">호출 흐름 <span class="tab-count" id="count-flow"></span></button>
         <button role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false" tabindex="-1" data-tab="sql">SQL·테이블 <span class="tab-count" id="count-sql"></span></button>
         <button role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1" data-tab="rules">비즈니스 규칙 <span class="tab-count" id="count-rules"></span></button>
+        <button role="tab" id="tab-run" aria-controls="panel-run" aria-selected="false" tabindex="-1" data-tab="run">실행 비교 <span class="tab-count" id="count-run"></span></button>
         <button role="tab" id="tab-lookup" aria-controls="panel-lookup" aria-selected="false" tabindex="-1" data-tab="lookup">조회</button>
       </div>
 
@@ -73,6 +74,11 @@
       <div id="panel-rules" class="panel" role="tabpanel" aria-labelledby="tab-rules" tabindex="0" hidden>
         <div class="state" data-state="rules" role="status" aria-live="polite"></div>
         <div class="panel-body" data-body="rules"></div>
+      </div>
+
+      <div id="panel-run" class="panel" role="tabpanel" aria-labelledby="tab-run" tabindex="0" hidden>
+        <div class="state" data-state="run" role="status" aria-live="polite"></div>
+        <div class="panel-body" data-body="run"></div>
       </div>
 
       <div id="panel-lookup" class="panel" role="tabpanel" aria-labelledby="tab-lookup" tabindex="0" hidden>
