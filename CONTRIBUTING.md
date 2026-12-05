@@ -37,10 +37,18 @@ Tested: 분석 루트 경계 회귀 테스트와 JPetStore 검증
 
 ### 설정 범위
 
-- 저장소 설정은 루트 `CLAUDE.md`, `.claude/settings.json`, `.claude/hooks/`입니다. 이 파일들은 커밋합니다.
+- 저장소 설정은 루트 `CLAUDE.md`, `.claude/settings.json`, `.claude/hooks/`, `.claude/rules/`입니다. 이 파일들은 커밋합니다.
 - `CLAUDE.md`는 `@AGENTS.md`를 공통 작업 지침으로 불러오고 Claude 전용 명령만 짧게 덧붙입니다.
+- `AGENTS.md`와 [아키텍처 문서의 변경 기준](docs/architecture.md#변경-기준)은 다른 도구와 사람도 읽는 공통 기준입니다. `.claude/rules/`는 Claude가 해당 경로를 편집할 때 확인할 항목만 담고 공통 기준은 링크로 참조합니다.
 - 개인 설정은 `CLAUDE.local.md`와 `.claude/settings.local.json`에 둡니다. 두 파일은 Git에서 제외합니다.
 - 홈의 `~/.claude` 설정은 저장소 작업에서 바꾸지 않습니다.
+
+| 규칙 파일 | 로드 범위 |
+| --- | --- |
+| `java-code.md` | `src/main/java/**/*.java`, `src/test/java/**/*.java`, `build.gradle` |
+| `static-analysis.md` | `spelunk/analysis` 소스·테스트, `src/main/resources/spelunk/analysis/`의 PHP 작업기, `src/test/resources/`, `examples/` |
+| `storage-and-models.md` | `spelunk/application`, `spelunk/storage`, `spelunk/llm` 소스·테스트, `characterization/` |
+| `web.md` | `spelunk/web` 소스·테스트, `src/main/resources/static/`, `application.properties` |
 
 ### 요구 사항
 
@@ -60,7 +68,9 @@ claude --model claude-opus-5-5 --effort medium --setting-sources project,local
 ### 로드 확인
 
 - `/hooks`에서 `.claude/settings.json`의 PreToolUse 훅과 PostToolUse 훅을 확인합니다.
-- `/memory`에서 `CLAUDE.md`와 `AGENTS.md`를 확인합니다.
+- `/context all`의 Memory files에서 `CLAUDE.md`와 `AGENTS.md`를 확인합니다.
+- `.claude/rules/`의 파일은 `paths`가 있어 세션 시작 때 로드되지 않습니다. 범위에 맞는 소스를 Read로 연 뒤 Claude에게 자동 로드된 규칙 파일 이름과 항목을 물어 확인합니다.
+- `/memory`는 지침 파일을 열람하고 편집할 때 씁니다.
 
 ### 훅과 권한 규칙
 

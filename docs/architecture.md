@@ -30,6 +30,31 @@
 
 패키지 경계는 [ADR 0001](adr/0001-package-boundaries.md), 웹 우선 방향과 노출 범위는 [ADR 0002](adr/0002-web-first.md)에 기록합니다. 프로젝트 ID와 분석 DB의 연결은 [ADR 0004](adr/0004-project-stores.md)에 기록합니다. 웹의 실행과 운영은 [배포 문서](deployment.md)를 따릅니다.
 
+### 계층과 외부 라이브러리
+
+Spelunk는 Spring Boot 실행 JAR 하나로 배포하고, Gradle 모듈 대신 패키지로 계층을 나눕니다. 진입점(`web`, `cli`, `mcp`)이 `application`을 호출하고, `application`이 `analysis`와 `storage`를 조합합니다. `llm`은 `application`의 `RuleModel`을 구현합니다. 위 표의 방향 밖으로 의존을 추가하려면 ADR에 근거를 남깁니다.
+
+- `application`의 `SpelunkService`는 Spring `@Service`로 등록되고 `Store`와 `RuleModel`을 생성자로 받습니다. 근거·규칙·관찰의 JSON 직렬화는 이 계층에서 Jackson으로 처리합니다.
+- `analysis`는 Spring에 의존하지 않습니다. `PhpFlow`만 번들 PHP 작업기와 NDJSON을 주고받는 데 Jackson을 쓰고, 분석 결과 모델과 근거 수집 API에는 Jackson 타입이 드러나지 않습니다.
+
+### 변경 기준
+
+새 기능은 아래 위치 중 책임이 맞는 곳에 두고, 같은 책임의 기존 클래스에 작은 메서드나 record로 추가합니다. 의존 경계나 배포 단위를 바꿀 때는 ADR에 근거를 남깁니다.
+
+| 변경 | 위치 | 확인 |
+| --- | --- | --- |
+| 언어·프레임워크의 진입점, 호출, SQL 근거 | `spelunk.analysis`의 언어별 클래스(`JavaFlow`, `PhpFlow`, `MyBatisScan`)에서 만들고 `Analysis.scan`이 `Analysis.Report`로 합칩니다. | 분석 단위 테스트와 합성 픽스처, Java 변경은 JPetStore 기준 |
+| 모델에 보낼 소스 근거 | `RuleSource`가 스캔과 같은 파서 결과에서 만듭니다. | `RuleSourceTest` |
+| 조회·추출·검증 사용 사례 | `SpelunkService`의 메서드가 `Result`를 반환하고, 비교 규칙은 `BusinessRules`, `RuleVerification`, `RunComparison`에 둡니다. | 애플리케이션 테스트와 CLI·MCP 통합 테스트 |
+| SQLite 형식과 트랜잭션 | `Store`만 SQL을 실행합니다. 스캔에 딸린 데이터는 스캔 ID를 키에 포함합니다. | `StoreSafetyTest`와 기존 DB를 여는 통합 테스트 |
+| 모델 공급자 | `spelunk.llm`에서 `RuleModel`을 구현하고 `spelunk.llm.provider` 값으로 선택합니다. 프롬프트와 응답 검증은 `BusinessRules`에 둡니다. | 모의 실행 파일 또는 로컬 HTTP 서버를 쓰는 공급자 테스트 |
+| HTTP 조회와 화면 | `DashboardController`의 `GET` 엔드포인트가 `ProjectRegistry`로 DB를 찾고 `SpelunkService`를 호출합니다. 화면은 `src/main/resources/static/`에 둡니다. | `WebHttpIntegrationTest`와 실제 JAR의 브라우저 확인 |
+| CLI 명령, MCP 도구 | `Cli`, `McpStdioServer`에서 인자를 해석하고 사용량 기록까지 `SpelunkService`를 호출합니다. | `CliIntegrationTest`, `McpStdioIntegrationTest` |
+
+이 기준은 세 경계를 지키기 위한 것입니다. 스캔 경계에서는 한 번의 스캔이 하나의 스캔 ID와 그래프로 원자적으로 저장되어 규칙과 관찰이 그 스캔에만 연결됩니다. 근거 경계에서는 모델 응답과 화면의 주장이 분석 루트 기준 파일·줄로 되돌아갈 수 있어야 합니다. 웹 조회 경계에서는 브라우저가 등록된 프로젝트 ID만 고르고 서버 경로, DB 선택, 스캔과 모델 호출은 운영자 설정과 CLI에 남습니다.
+
+변경 후 `./gradlew test bootJar`를 실행합니다. 패키지 방향을 바꿨다면 `./gradlew compileJava` 후 [ADR 0001](adr/0001-package-boundaries.md#검증)의 `jdeps` 명령으로 코드 경계 표와 맞는지 확인합니다.
+
 ## 공개 검증 데이터
 
 공개 데모는 MyBatis JPetStore 6.4.0으로 고정합니다. URL과 SQL 연결은 직접 작성한 기준과 비교합니다. 규칙 추출, 특성화 테스트, 동치성 검증의 단계는 [PRD](../prd.md)를 따릅니다.
