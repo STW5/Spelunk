@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import spelunk.application.RuleModel;
 import tools.jackson.core.JacksonException;
@@ -43,6 +44,7 @@ import tools.jackson.databind.json.JsonMapper;
  * and never include the prompt, schema, or raw CLI output.
  */
 @Component
+@ConditionalOnProperty(name = "spelunk.llm.provider", havingValue = "claude-code", matchIfMissing = true)
 class ClaudeRuleModel implements RuleModel {
 
     static final String MODEL = "claude-opus-5-5";

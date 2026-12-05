@@ -109,7 +109,7 @@ public final class RuleSource {
             throws IOException {
         Objects.requireNonNull(root, "root");
         Objects.requireNonNull(expectedReport, "expectedReport");
-        Analysis.RuleSnapshot snapshot = Analysis.scanWithSources(root, methodIds(flow));
+        Analysis.RuleSnapshot snapshot = Analysis.scanWithSources(root, methodIds(flow), expectedReport);
         if (!expectedReport.equals(snapshot.report())) {
             throw new IOException("source analysis changed; re-scan the source before extracting rules");
         }

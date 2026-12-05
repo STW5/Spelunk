@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import spelunk.analysis.Analysis;
 import spelunk.analysis.Queries;
@@ -38,7 +39,7 @@ public class SpelunkService {
     private final JsonMapper json;
     private final Map<Path, Loaded> cache = new LinkedHashMap<>();
 
-    public SpelunkService(Store store, RuleModel ruleModel, JsonMapper json) {
+    public SpelunkService(Store store, @Lazy RuleModel ruleModel, JsonMapper json) {
         this.store = store;
         this.ruleModel = ruleModel;
         this.json = json;
@@ -47,8 +48,12 @@ public class SpelunkService {
     // ---------------------------------------------------------------- scan
 
     public Result scan(Path root, Path db) throws IOException {
+        return scan(root, db, Map.of());
+    }
+
+    public Result scan(Path root, Path db, Map<String, String> entries) throws IOException {
         Path absRoot = root.toAbsolutePath().normalize();
-        Analysis.Report report = Analysis.scan(absRoot);
+        Analysis.Report report = Analysis.scan(absRoot, entries);
         Map<String, String> meta = new LinkedHashMap<>();
         meta.put("tool", ApplicationInfo.NAME + " " + ApplicationInfo.VERSION);
         meta.put("root", absRoot.toString());
@@ -149,7 +154,7 @@ public class SpelunkService {
         body.put("flows", out);
         body.put("relatedDiagnostics", related(l.queries().diagnostics(), evidenceIds));
         body.put("note", flows.isEmpty()
-                ? "no route matched; try `routes` to list extracted routes"
+                ? "no entry point matched; run routes to list available selectors"
                 : "static analysis only; locations are relative to the analyzed root");
         return new Result(body, flows.size());
     }
@@ -248,7 +253,7 @@ public class SpelunkService {
             body.put("status", "no_match");
         } else if (stored.isEmpty()) {
             body.put("status", "not_extracted");
-            body.put("note", "run extract-rules for a specific API to store rules for this scan");
+            body.put("note", "run analyze with an entry selector to store AI findings for this scan");
         } else if (stored.size() < routes.size()) {
             body.put("status", "partially_extracted");
         } else {
@@ -268,7 +273,7 @@ public class SpelunkService {
         }
         List<Queries.Flow> matches = loaded.queries().getApiFlow(url);
         if (matches.isEmpty()) {
-            throw new IOException("no route matched; run routes to list extracted APIs");
+            throw new IOException("no entry point matched; run routes to list available selectors");
         }
         Analysis.Route route = selectRuleFlow(matches, url).route();
         String previous = store.loadRules(db, loaded.scanId(), List.of(route)).get(route);
@@ -300,7 +305,7 @@ public class SpelunkService {
         }
         List<Queries.Flow> matches = loaded.queries().getApiFlow(url);
         if (matches.isEmpty()) {
-            throw new IOException("no route matched; run routes to list extracted APIs");
+            throw new IOException("no entry point matched; run routes to list available selectors");
         }
         Queries.Flow flow = selectRuleFlow(matches, url);
         Map<String, String> meta = store.meta(db);
@@ -312,9 +317,13 @@ public class SpelunkService {
             throw new IOException("analysis root is missing; run scan with the source root first");
         }
         List<RuleSource.Snippet> source = RuleSource.collectForScan(Path.of(sourceRoot), flow, loaded.report());
-        BusinessRules.Extraction result = BusinessRules.extract(ruleModel, json, flow.route(), source);
+        Set<String> targets = source.stream().map(RuleSource.Snippet::target).collect(Collectors.toSet());
+        List<String> warnings = related(loaded.queries().diagnostics(), targets);
+        BusinessRules.Extraction result = BusinessRules.extract(ruleModel, json, flow.route(), source, warnings);
         store.saveRules(db, loaded.scanId(), flow.route(), json.writeValueAsString(result));
-        return businessRules(db, flow.route().httpMethod() + " " + flow.route().path());
+        Analysis.Route route = flow.route();
+        String selector = route.methodEntry() ? route.path() : route.httpMethod() + " " + route.path();
+        return businessRules(db, selector);
     }
 
     private static Queries.Flow selectRuleFlow(List<Queries.Flow> flows, String url) throws IOException {
@@ -356,7 +365,12 @@ public class SpelunkService {
 
     private static Map<String, Object> route(Analysis.Route r) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("httpMethod", r.httpMethod());
+        if (r.methodEntry()) {
+            m.put("kind", "method");
+            m.put("selector", r.path());
+        } else {
+            m.put("httpMethod", r.httpMethod());
+        }
         m.put("path", r.path());
         m.put("handler", r.methodId());
         m.put("at", at(r.location()));

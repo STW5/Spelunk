@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Spelunk · API 근거 탐색</title>
+  <title>Spelunk · 레거시 Java 분석</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
 </head>
@@ -13,7 +13,7 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-name">Spelunk</span>
-      <span class="brand-sub">레거시 Java API 근거 탐색</span>
+      <span class="brand-sub">레거시 Java 분석</span>
     </div>
     <div id="project-picker" class="project" hidden>
       <label id="project-label" class="project-label" for="project-select">프로젝트</label>
@@ -26,16 +26,16 @@
   <main class="layout">
     <aside class="routes" aria-labelledby="routes-title">
       <div class="routes-head">
-        <h2 id="routes-title">API 라우트</h2>
+        <h2 id="routes-title">진입점</h2>
         <span id="route-count" class="count" aria-live="polite"></span>
       </div>
       <label class="search">
-        <span class="visually-hidden">라우트 검색</span>
-        <input id="route-search" type="search" placeholder="경로, 메서드, 핸들러 검색 ( / )"
+        <span class="visually-hidden">진입점 검색</span>
+        <input id="route-search" type="search" placeholder="경로, 별칭, 메서드 검색 ( / )"
                autocomplete="off" spellcheck="false" aria-controls="route-list" aria-describedby="route-count">
       </label>
       <div id="routes-state" class="state" role="status" aria-live="polite"></div>
-      <ul id="route-list" class="route-list" aria-label="API 라우트 목록"></ul>
+      <ul id="route-list" class="route-list" aria-label="진입점 목록"></ul>
     </aside>
 
     <section id="detail" class="detail" tabindex="-1" aria-labelledby="detail-path">
@@ -51,7 +51,7 @@
         <p id="detail-variants" class="variants" hidden></p>
       </header>
 
-      <div id="detail-empty" class="state empty">왼쪽 목록에서 API를 선택하세요.</div>
+      <div id="detail-empty" class="state empty">왼쪽 목록에서 진입점을 선택하세요.</div>
 
       <div class="tabs" role="tablist" aria-label="근거 보기">
         <button role="tab" id="tab-flow" aria-controls="panel-flow" aria-selected="true" data-tab="flow">호출 흐름 <span class="tab-count" id="count-flow"></span></button>
