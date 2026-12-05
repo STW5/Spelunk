@@ -7,7 +7,8 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const EVIDENCE_TABS = ["flow", "sql", "rules", "run"];
-  const TABS = [...EVIDENCE_TABS, "lookup"];
+  const TABS = ["overview", "flow", "review", "sql", "rules", "run", "lookup"];
+  const ROUTE_PANELS = ["overview", "review", ...EVIDENCE_TABS];
 
   const els = {
     snapshot: $("snapshot-status"),
@@ -17,12 +18,15 @@
     list: $("route-list"),
     detail: $("detail"),
     head: $("detail-head"),
+    tabs: $("detail-tabs"),
+    routesToggle: $("routes-toggle"),
     empty: $("detail-empty"),
     method: $("detail-method"),
     path: $("detail-path"),
     handler: $("detail-handler"),
     at: $("detail-at"),
     variants: $("detail-variants"),
+    linkNotice: $("link-notice"),
     tableForm: $("table-form"),
     tableName: $("table-name"),
     impactForm: $("impact-form"),
@@ -43,7 +47,7 @@
     routes: [],
     visible: [],
     selected: null, // entry selector and handler
-    tab: "flow",
+    tab: "overview",
     seq: 0, // bumps on every route selection; stale responses are dropped
     lookupSeq: 0,
     controller: null,
@@ -82,8 +86,7 @@
   const routeId = (r) => `${routeKey(r)}\t${r.handler || ""}`;
 
   function findRoute(key, handler) {
-    return (handler != null && state.routes.find((r) => routeKey(r) === key && (r.handler || "") === handler))
-      || state.routes.find((r) => routeKey(r) === key);
+    return state.routes.find((r) => routeKey(r) === key && (handler == null || (r.handler || "") === handler));
   }
 
   function variantHead(r, selected) {
@@ -108,6 +111,7 @@
 
   function shortHandler(id) {
     if (!id) return "";
+    if (id.startsWith("php:file:")) return id.slice("php:file:".length);
     // pkg.Type#name(T1,T2) -> Type#name
     const hash = id.indexOf("#");
     const head = hash >= 0 ? id.slice(0, hash) : id;
@@ -209,7 +213,7 @@
         if (w.route && w.handler) p.set("handler", w.handler);
         state.pendingWant = Object.assign({}, w, { tab: state.tab });
       }
-      if (state.tab !== "flow") p.set("tab", state.tab);
+      if (state.tab !== "overview") p.set("tab", state.tab);
       else p.delete("tab");
       const next = `#${p}`;
       if (location.hash !== next) history.replaceState(null, "", next);
@@ -222,7 +226,7 @@
       p.set("route", routeKey(sel));
       if (sel.handler) p.set("handler", sel.handler);
     }
-    if (state.tab !== "flow") p.set("tab", state.tab);
+    if (state.tab !== "overview") p.set("tab", state.tab);
     const next = `#${p}`;
     if (location.hash !== next) history.replaceState(null, "", next);
   }
@@ -230,7 +234,7 @@
   // ------------------------------------------------------------ tabs
 
   function selectTab(name, focus) {
-    if (!TABS.includes(name)) name = "flow";
+    if (!TABS.includes(name)) name = "overview";
     state.tab = name;
     for (const t of TABS) {
       const tab = $(`tab-${t}`);
@@ -238,10 +242,11 @@
       tab.setAttribute("aria-selected", String(on));
       tab.tabIndex = on ? 0 : -1;
       $(`panel-${t}`).hidden = !on;
-      if (on && focus) tab.focus();
+      if (on && focus) (els.tabs.hidden ? $(`panel-${t}`) : tab).focus();
+      else if (on && !els.tabs.hidden) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     writeHash();
-    if (name === "run") queueMicrotask(() => state.loadRun?.());
+    if (name === "run" || name === "review") queueMicrotask(() => state.loadRun?.());
   }
 
   function initTabs() {
@@ -321,9 +326,8 @@
     renderRouteList();
 
     const want = latestWant || {};
-    if (want.tab) selectTab(want.tab, false);
-    const initial = (want.route && findRoute(want.route, want.handler)) || state.routes[0];
-    selectRoute(routeId(initial), false);
+    selectTab(want.tab || "overview", false);
+    selectLinkedRoute(want);
   }
 
   // ------------------------------------------------------------ projects
@@ -379,7 +383,7 @@
     els.impactTarget.value = "";
     panelBody("lookup").replaceChildren();
     setState(panelState("lookup"), null);
-    showEmpty("왼쪽 목록에서 진입점을 선택하세요.");
+    showEmpty("탐색 목록에서 기능을 선택하세요.");
   }
 
   // fromHash: the hash already names this project (and maybe a route), so it is left alone
@@ -479,6 +483,11 @@
   }
 
   function initRouteList() {
+    els.routesToggle.addEventListener("click", () => {
+      const open = els.routesToggle.getAttribute("aria-expanded") !== "true";
+      setRoutesOpen(open);
+      if (open) els.search.focus();
+    });
     els.search.addEventListener("input", renderRouteList);
     els.search.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown") {
@@ -500,7 +509,7 @@
     });
     els.list.addEventListener("click", (e) => {
       const btn = e.target.closest("button.route");
-      if (btn) selectRoute(btn.dataset.key, false);
+      if (btn) selectRoute(btn.dataset.key, els.routesToggle.offsetParent !== null);
     });
     els.list.addEventListener("keydown", (e) => {
       const buttons = routeButtons();
@@ -520,6 +529,7 @@
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
       if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
+        setRoutesOpen(true);
         els.search.focus();
         els.search.select();
       }
@@ -528,15 +538,36 @@
 
   // ------------------------------------------------------------ selection
 
+  function setRoutesOpen(open) {
+    els.routesToggle.setAttribute("aria-expanded", String(open));
+    els.routesToggle.closest(".routes").dataset.open = String(open);
+  }
+
   function showEmpty(message) {
     els.head.hidden = true;
+    els.tabs.hidden = true;
+    els.routesToggle.textContent = "기능 탐색";
     els.empty.hidden = false;
-    els.empty.textContent = message;
+    els.empty.replaceChildren(message);
+    if (projectReady()) els.empty.append(" ", tabAction("lookup", "테이블·영향 조회"));
     state.loadRun = null;
-    for (const t of EVIDENCE_TABS) {
+    for (const t of ROUTE_PANELS) {
       panelBody(t).replaceChildren();
       setState(panelState(t), null);
-      $(`count-${t}`).textContent = "";
+      const count = $(`count-${t}`);
+      if (count) count.textContent = "";
+    }
+  }
+
+  function selectLinkedRoute(want) {
+    const exact = want.route ? findRoute(want.route, want.handler) : null;
+    const route = exact || findRoute(want.route, null) || state.routes[0];
+    if (!route) return;
+    if (routeId(route) !== state.selected) selectRoute(routeId(route), false);
+    if (want.route && !exact) {
+      const current = shortHandler(route.handler) || routeKey(route);
+      setState(els.linkNotice, "warn", `공유 링크의 진입점 또는 핸들러를 찾지 못했습니다. 현재 ${current}을(를) 표시합니다.`);
+      writeHash();
     }
   }
 
@@ -544,11 +575,24 @@
     const route = state.routes.find((r) => routeId(r) === id);
     if (!route) return;
     state.selected = id;
-    for (const b of routeButtons()) b.setAttribute("aria-current", b.dataset.key === id ? "true" : "false");
+    for (const button of routeButtons()) {
+      const selected = button.dataset.key === id;
+      button.setAttribute("aria-current", String(selected));
+      if (selected && els.routesToggle.offsetParent === null) {
+        const list = els.list.getBoundingClientRect();
+        const item = button.getBoundingClientRect();
+        if (item.top < list.top) els.list.scrollTop += item.top - list.top;
+        else if (item.bottom > list.bottom) els.list.scrollTop += item.bottom - list.bottom;
+      }
+    }
     writeHash();
 
     els.empty.hidden = true;
     els.head.hidden = false;
+    els.tabs.hidden = false;
+    els.head.querySelector("details").open = false;
+    els.routesToggle.textContent = `기능 탐색 · ${route.path}`;
+    setRoutesOpen(false);
     const m = routeMethod(route);
     els.method.textContent = m;
     els.method.dataset.method = m;
@@ -556,7 +600,13 @@
     els.handler.textContent = route.handler || "핸들러 미확인";
     els.at.textContent = fmtAt(route.at);
     els.variants.hidden = true;
-    if (moveFocus) els.detail.focus();
+    setState(els.linkNotice, null);
+    if (moveFocus) {
+      els.detail.focus();
+      if (els.routesToggle.offsetParent !== null) els.detail.scrollIntoView({ block: "start" });
+    } else {
+      els.detail.scrollTop = 0;
+    }
 
     loadEvidence(route);
   }
@@ -568,33 +618,50 @@
     const seq = ++state.seq;
     const url = routeKey(route);
     const fresh = () => seq === state.seq;
+    const evidence = { flow: null, rules: null, run: null };
+    const retry = () => { if (fresh()) loadEvidence(route); };
+    const refresh = () => {
+      if (!fresh() || !evidence.flow || !evidence.rules) return;
+      renderOverview(route, evidence, retry);
+      if (state.tab !== "review" || evidence.run) renderReview(route, evidence, retry);
+    };
 
-    for (const t of EVIDENCE_TABS) {
+    for (const t of ROUTE_PANELS) {
       panelBody(t).replaceChildren();
-      $(`count-${t}`).textContent = "";
+      const count = $(`count-${t}`);
+      if (count) count.textContent = "";
     }
     setState(panelState("flow"), "loading", "호출 흐름을 불러오는 중…");
     setState(panelState("sql"), "loading", "SQL과 테이블을 불러오는 중…");
     setState(panelState("rules"), "loading", "저장된 규칙을 불러오는 중…");
     setState(panelState("run"), null);
-    const retry = () => { if (fresh()) loadEvidence(route); };
+    setState(panelState("overview"), "loading", "기능 개요를 불러오는 중…");
+    setState(panelState("review"), "loading", "검토 근거를 불러오는 중…");
 
     api("flow", { url }, controller.signal).then((body) => {
       if (!fresh()) return;
       renderFlow(body, route, retry);
+      evidence.flow = { body };
+      refresh();
     }, (e) => {
       if (!fresh() || e.name === "AbortError") return;
       const msg = `흐름을 불러오지 못했습니다. ${e.message}`;
       setState(panelState("flow"), "error", msg, retry);
       setState(panelState("sql"), "error", msg, retry);
+      evidence.flow = { error: true };
+      refresh();
     });
 
     api("rules", { url }, controller.signal).then((body) => {
       if (!fresh()) return;
       renderRules(body, retry);
+      evidence.rules = { body };
+      refresh();
     }, (e) => {
       if (!fresh() || e.name === "AbortError") return;
       setState(panelState("rules"), "error", `규칙을 불러오지 못했습니다. ${e.message}`, retry);
+      evidence.rules = { error: true };
+      refresh();
     });
 
     const loadRun = () => {
@@ -603,15 +670,182 @@
       const runState = panelState("run");
       panelBody("run").replaceChildren();
       setState(runState, "loading", "저장된 실행 관찰을 불러오는 중…");
+      panelBody("review").replaceChildren();
+      setState(panelState("review"), "loading", "실행 비교 근거를 불러오는 중…");
+      const finishRun = (result) => {
+        evidence.run = result;
+        if (evidence.flow && evidence.rules) renderReview(route, evidence, retry);
+      };
       api("runs", { url }, controller.signal).then((body) => {
-        if (fresh()) renderRun(body, route, loadRun);
+        if (!fresh()) return;
+        renderRun(body, route, loadRun);
+        finishRun({ body });
       }, (e) => {
         if (!fresh() || e.name === "AbortError") return;
         setState(runState, "error", `실행 관찰을 불러오지 못했습니다. ${e.message}`, loadRun);
+        finishRun({ error: true });
       });
     };
     state.loadRun = loadRun;
-    if (state.tab === "run") loadRun();
+    if (state.tab === "run" || state.tab === "review") loadRun();
+  }
+
+  // ------------------------------------------------------------ feature overview and review
+
+  function featureEvidence(route, evidence) {
+    const flows = evidence.flow.body?.flows ?? [];
+    const matches = evidence.rules.body?.matchedRoutes ?? [];
+    return {
+      flow: flows.find((item) => item.route && routeId(item.route) === routeId(route)),
+      rules: (evidence.rules.body?.rules ?? []).filter((rule) => rule.route
+        ? routeId(rule.route) === routeId(route)
+        : matches.length === 1 && routeId(matches[0]) === routeId(route)),
+      diagnostics: flows.length === 1 ? evidence.flow.body.relatedDiagnostics ?? [] : [],
+      relatedVariants: flows.length > 1,
+      cases: runReport(evidence.run?.body, route)?.cases ?? [],
+    };
+  }
+
+  function tabAction(tab, label, prominent = false) {
+    return h("button", {
+      type: "button", class: `tab-action${prominent ? " primary" : ""}`,
+      text: label, onclick: () => selectTab(tab, true),
+    });
+  }
+
+  const RULE_LABEL = {
+    input: "입력", output: "결과", branch: "분기", transition: "상태 변경", exception: "예외",
+  };
+
+  function sourceRef(location) {
+    if (!location) return null;
+    const full = fmtAt(location);
+    const filename = full.slice(full.lastIndexOf("/") + 1);
+    if (filename === full) return h("code", { class: "source-ref", text: full });
+    return h("details", { class: "source-evidence" },
+      h("summary", { class: "source-ref", title: full, text: filename }),
+      h("code", { class: "loc", text: full }));
+  }
+
+  function behaviorCard(rule) {
+    return h("li", { class: "behavior-card" },
+      h("div", { class: "behavior-meta" },
+        h("span", { class: "behavior-type", text: RULE_LABEL[rule.type] || "규칙" }),
+        h("span", { class: "behavior-status", dataset: { status: rule.status },
+          text: VERIFY_STATUS[rule.status] || "검증 전" })),
+      h("h4", { text: rule.subject }),
+      rule.condition ? h("p", { class: "behavior-condition", text: rule.condition }) : null,
+      h("p", { text: rule.outcome }),
+      sourceRef(rule.evidence?.[0]));
+  }
+
+  function callMap(route, calls) {
+    const direct = calls.filter((call) => call.caller === route.handler);
+    return h("div", { class: "call-map" },
+      h("div", { class: "entry-node" },
+        h("span", { text: "시작" }),
+        h("strong", { text: shortHandler(route.handler) || route.path }), sourceRef(route.at)),
+      direct.length ? h("ul", { class: "call-branches", "aria-label": "진입점이 직접 호출하는 코드" },
+        direct.map((call) => h("li", { class: "call-node" },
+          h("code", { text: shortHandler(call.callee) || "대상 미확인", title: call.callee }),
+          sourceRef(call.at)))) : h("p", { class: "feature-muted", text: "진입점에서 직접 연결된 호출이 없습니다." }));
+  }
+
+  function renderOverview(route, evidence, retry) {
+    const { flow, rules, diagnostics, relatedVariants } = featureEvidence(route, evidence);
+    const failed = evidence.flow.error || evidence.rules.error;
+    setState(panelState("overview"), failed ? "error" : null,
+      "일부 근거를 불러오지 못했습니다.", failed ? retry : null);
+    const calls = flow?.calls ?? [];
+    const tables = flow?.tables ?? [];
+    const writeTables = tables.filter((table) => table.access === "WRITE");
+    const highlighted = ["input", "branch", "output"]
+      .map((type) => rules.find((rule) => rule.type === type)).filter(Boolean);
+    const preview = highlighted.length ? highlighted : rules.slice(0, 3);
+    const verified = rules.filter((rule) => rule.status === "verified").length;
+    const mismatched = rules.filter((rule) => rule.status === "mismatched").length;
+    const signal = mismatched ? `규칙 불일치 ${mismatched}건`
+      : diagnostics.length ? `분석 진단 ${diagnostics.length}건`
+        : relatedVariants ? "같은 경로의 다른 핸들러가 있습니다."
+          : rules.length ? `실행으로 확인한 규칙 ${verified} / ${rules.length}`
+            : "이 기능에 저장된 규칙이 없습니다.";
+    const behavior = h("section", { class: "feature-card" },
+      h("h3", { text: "어떤 동작을 하나요?" }),
+      preview.length
+        ? h("ul", { class: "behavior-cards" }, preview.map(behaviorCard))
+        : h("p", { class: "feature-muted", text: evidence.rules.error
+          ? "저장된 규칙을 확인하지 못했습니다."
+          : "저장된 설명이 없습니다. 아래 호출 흐름에서 연결된 코드를 확인할 수 있습니다." }),
+      rules.length ? tabAction("rules", `비즈니스 규칙 ${rules.length}개 보기`) : null);
+    const review = h("section", { class: "feature-card review-preview" },
+      h("h3", { text: "검토할 항목" }),
+      h("p", { class: "review-signal", text: signal }),
+      h("dl", { class: "feature-metrics" },
+        h("div", null, h("dt", { text: "정적 호출" }), h("dd", { text: flow ? calls.length : "—" })),
+        h("div", null, h("dt", { text: "연결된 SQL" }), h("dd", { text: flow && route.language !== "php" ? (flow.sql?.length ?? 0) : "—" }))),
+      writeTables.length ? h("p", { class: "feature-muted" }, "쓰기 근거 ",
+        h("code", { text: writeTables.map((table) => table.table).join(", ") })) : null,
+      tabAction("review", "검토 근거 보기", true));
+    const flowCard = h("section", { class: "feature-card overview-flow" },
+      h("h3", { text: "어떤 코드를 호출하나요?" }),
+      h("p", { class: "feature-muted" }, "소스에서 연결된 직접 호출입니다. 실제 경로는 실행 케이스에서 확인할 수 있습니다."),
+      flow ? callMap(route, calls) : h("p", { class: "feature-muted", text: "이 기능의 호출 근거를 확인할 수 없습니다." }),
+      flow ? tabAction("flow", "전체 흐름 보기") : null);
+    panelBody("overview").replaceChildren(h("div", { class: "overview-grid" },
+      behavior, h("div", { class: "overview-side" }, flowCard, review)));
+  }
+
+  function runReport(body, route) {
+    return body?.reports?.find((candidate) => candidate.selector === routeKey(route) && candidate.handler === route.handler);
+  }
+
+  function renderReview(route, evidence, retry) {
+    const { rules, diagnostics, relatedVariants, cases } = featureEvidence(route, evidence);
+    const failed = evidence.flow.error || evidence.rules.error || evidence.run?.error;
+    setState(panelState("review"), failed ? "error" : null,
+      "일부 검토 근거를 불러오지 못했습니다.", failed ? retry : null);
+    const mismatched = rules.filter((rule) => rule.status === "mismatched");
+    const pending = rules.filter((rule) => rule.status === "extracted");
+    const verified = rules.filter((rule) => rule.status === "verified");
+    const runtimeOnly = cases.flatMap((item) => item.calls.filter((call) => call.status === "observed_only")
+      .map((call) => ({ item, call })));
+    const findings = [];
+    if (mismatched.length) findings.push(h("section", { class: "feature-card review-finding", dataset: { tone: "error" } },
+      h("h3", { text: `기대값과 달랐던 규칙 ${mismatched.length}건` }),
+      h("p", { class: "feature-muted", text: "아래 기대값과 관찰값을 대조해 규칙, 테스트 매핑, 코드 중 수정할 곳을 확인하세요." }),
+      h("ul", { class: "rule-list" }, mismatched.map((rule) => ruleItem(rule, false)))));
+    if (runtimeOnly.length) findings.push(h("section", { class: "feature-card review-finding", dataset: { tone: "warn" } },
+      h("h3", { text: "실행에서만 관찰된 호출" }),
+      h("p", { class: "feature-muted", text: "정적 분석에서 놓친 호출 후보입니다. 실행 케이스를 열어 응답과 비교하세요." }),
+      h("ul", { class: "review-list" }, runtimeOnly.map(({ item, call }) => h("li", null,
+        h("span", { class: "behavior-type", text: item.id }), h("code", { text: `${shortHandler(call.caller)} → ${shortHandler(call.callee)}` })))),
+      tabAction("run", "실행 케이스 보기")));
+    if (diagnostics.length || relatedVariants) findings.push(h("section", { class: "feature-card review-finding", dataset: { tone: "warn" } },
+      h("h3", { text: relatedVariants ? "같은 경로의 여러 핸들러" : `정적 분석 진단 ${diagnostics.length}건` }),
+      h("p", { class: "feature-muted", text: relatedVariants
+        ? "같은 요청을 처리하는 후보가 여러 개입니다. 전체 흐름에서 후보별 근거를 확인하세요."
+        : "소스에서 호출 대상을 확정하지 못했거나 파서에 제약이 있는 위치입니다." }),
+      diagnostics.length ? h("ul", { class: "review-list" }, diagnostics.map((diagnostic) =>
+        h("li", null, h("code", { text: diagnostic })))) : null,
+      tabAction("flow", "호출 근거 보기")));
+    panelBody("review").replaceChildren(
+      h("section", { class: "feature-card review-header" },
+        h("h3", { text: "기능 검토" }),
+        h("p", { class: "feature-muted", text: "저장된 규칙의 판정, 정적 분석 진단, 등록된 실행 관찰을 한곳에서 확인합니다." }),
+        h("dl", { class: "feature-metrics" },
+          h("div", null, h("dt", { text: "검증된 규칙" }), h("dd", { text: evidence.rules.error ? "—" : verified.length })),
+          h("div", null, h("dt", { text: "검증 전 규칙" }), h("dd", { text: evidence.rules.error ? "—" : pending.length })),
+          h("div", null, h("dt", { text: "기록된 실행 케이스" }), h("dd", { text: evidence.run?.body ? cases.length : "—" })))),
+      ...findings,
+      h("section", { class: "feature-card" },
+        h("h3", { text: "아직 확인할 근거" }),
+        h("ul", { class: "review-list" },
+          pending.length ? h("li", { text: `규칙 ${pending.length}건은 코드에서 추출됐고 실행 대조가 남아 있습니다.` }) : null,
+          !rules.length && !evidence.rules.error ? h("li", { text: "이 핸들러에 저장된 비즈니스 규칙이 없습니다." }) : null,
+          evidence.run?.body && !cases.length ? h("li", { text: "이 핸들러에 등록된 실행 관찰이 없습니다." }) : null,
+          !evidence.run ? h("li", { text: "실행 관찰은 검토 또는 실행 비교 탭에서 불러옵니다." }) : null,
+          rules.length && !pending.length && cases.length ? h("li", { text: "기록된 케이스에서 확인한 범위를 실행 비교에서 볼 수 있습니다." }) : null),
+        h("div", { class: "feature-actions" }, tabAction("rules", "규칙별 파일·줄 보기"), tabAction("run", "실행 비교 보기"))));
   }
 
   // ------------------------------------------------------------ flow + sql
@@ -675,11 +909,11 @@
           h("span", { class: "stat" }, "호출", h("strong", { text: calls.length })),
           php ? null : h("span", { class: "stat" }, "SQL", h("strong", { text: sql.length })),
           php ? null : h("span", { class: "stat" }, "테이블", h("strong", { text: tables.length }))),
-        block("호출 트리", php ? "진입점에서 정적으로 연결된 PHP 호출" : "핸들러에서 정적으로 도달하는 메서드와 SQL",
-          tree.length
-            ? h("div", { class: "tree", role: "list", "aria-label": "호출 트리" },
-                tree.map((line, i) => h("div", { class: "tree-line", role: "listitem", dataset: { kind: treeKind(line, i) }, text: line })))
-            : h("p", { text: "추출된 호출이 없습니다." })));
+        block("직접 호출", "화살표는 정적 호출 관계를 나타냅니다.", callMap(r, calls)),
+        tree.length ? h("details", { class: "block tree-details" },
+          h("summary", { text: "전체 호출 트리와 SQL 연결" }),
+          h("div", { class: "tree", role: "list", "aria-label": "호출 트리" },
+            tree.map((line, i) => h("div", { class: "tree-line", role: "listitem", dataset: { kind: treeKind(line, i) }, text: line })))) : null);
 
       if (php) {
         sqlBody.append(block("SQL 분석 범위", null, h("p", { text: "SQL·테이블 조회는 MyBatis 분석에 적용됩니다." })));
@@ -864,9 +1098,7 @@
   function renderRun(body, route, retry) {
     const st = panelState("run");
     const out = panelBody("run");
-    const reports = Array.isArray(body.reports) ? body.reports : [];
-    const report = reports.find((candidate) => candidate.selector === routeKey(route)
-      && candidate.handler === route.handler);
+    const report = runReport(body, route);
     if (body.status === "no_match") {
       setState(st, "warn", "이 진입점과 일치하는 분석 결과가 없습니다.", retry);
       return;
@@ -875,7 +1107,7 @@
       setState(st, "warn", "이 핸들러에 저장된 실행 관찰이 없습니다.", retry);
       out.append(block("실행 관찰 등록", null,
         h("p", { text: "운영 CLI에서 관찰 JSON을 등록한 뒤 다시 조회하세요." }),
-        h("pre", { class: "run-json", text: "record-run <selector> <observations.json>" })));
+        h("pre", { class: "run-json", text: "record-run <selector> <observations.json> --db <스캔.db>" })));
       return;
     }
 
@@ -1017,12 +1249,12 @@
 
   function routeLink(r) {
     const key = routeKey(r);
-    const target = findRoute(key, r.handler || "");
+    const target = findRoute(key, r.handler ?? null);
     const label = [methodBadge(r), " ", h("span", { class: "mono", text: r.path })];
     if (!target) return h("span", null, label);
     return h("button", {
       type: "button", class: "link", title: `${key} 선택`,
-      onclick: () => { selectTab("flow", false); selectRoute(routeId(target), true); },
+      onclick: () => { selectTab("overview", false); selectRoute(routeId(target), true); },
     }, label);
   }
 
@@ -1085,9 +1317,8 @@
       state.pendingWant = want;
       return;
     }
-    if (want.tab && want.tab !== state.tab) selectTab(want.tab, false);
-    const target = want.route && findRoute(want.route, want.handler);
-    if (target && routeId(target) !== state.selected) selectRoute(routeId(target), false);
+    if ((want.tab || "overview") !== state.tab) selectTab(want.tab || "overview", false);
+    if (want.route) selectLinkedRoute(want);
     // An absent or unknown project in the hash is replaced by the one actually shown.
     if (state.catalog === "ready" && readHash().project !== state.project) writeHash();
   });
