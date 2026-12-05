@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -176,5 +177,148 @@ class PhpAnalysisTest {
                 && message.contains("instanceonly")), report.diagnostics()::toString);
         assertTrue(report.diagnostics().stream().anyMatch(message -> message.contains("requires runtime context")),
                 report.diagnostics()::toString);
+    }
+
+    @Test
+    void followsLocallyAllocatedPublicReceiverAcrossFiles(@TempDir Path root) throws Exception {
+        Files.writeString(root.resolve("calculator.php"), """
+                <?php
+                namespace Vendor;
+                class Calculator {
+                    public function total($units) { return self::unitPrice() * $units; }
+                    public static function unitPrice() { return 15; }
+                }
+                """);
+        Files.writeString(root.resolve("checkout.php"), """
+                <?php
+                namespace Shop;
+                use Vendor\\Calculator as QuoteCalculator;
+                function checkout($units) {
+                    $quote = new QuoteCalculator();
+                    return $quote->total($units);
+                }
+                """);
+        Analysis.Report report = Analysis.scan(root, Map.of("checkout", "php:shop\\checkout"));
+        Queries queries = new Queries(report);
+        Queries.Flow flow = queries.getApiFlow("entry:checkout").get(0);
+        assertEquals(List.of(
+                new Analysis.Call("php:shop\\checkout", "php:vendor\\calculator::total",
+                        new Analysis.Location("checkout.php", 6)),
+                new Analysis.Call("php:vendor\\calculator::total", "php:vendor\\calculator::unitprice",
+                        new Analysis.Location("calculator.php", 4))
+        ), flow.calls());
+        assertEquals(List.of("entry:checkout"), queries.impactOfChange("php:vendor\\calculator::total")
+                .stream().map(Analysis.Route::path).toList());
+        assertTrue(RuleSource.collectForScan(root, flow, report).stream().anyMatch(
+                snippet -> snippet.target().equals("php:vendor\\calculator::total")
+                        && snippet.text().contains("self::unitPrice()")));
+    }
+
+    @Test
+    void withholdsReceiverLinksWhenValuesCanChangeOrDeclarationsAreUnclear(@TempDir Path root) throws Exception {
+        Files.writeString(root.resolve("receivers.php"), """
+                <?php
+                namespace Shop;
+                use function extract as fill;
+                class Initial {
+                    public function total() { return 10; }
+                    private function internal() { return 20; }
+                }
+                class Other {
+                    public function total() { return 30; }
+                }
+                class Duplicate {
+                    public function total() { return 40; }
+                }
+                abstract class AbstractQuote {
+                    public function total() { return 50; }
+                }
+                class HiddenConstructor {
+                    private function __construct() {}
+                    public function total() { return 60; }
+                }
+                function reassigned($flag) {
+                    $quote = new Initial();
+                    if ($flag) { $quote = new Other(); }
+                    return $quote->total();
+                }
+                function aliased() {
+                    $quote = new Initial();
+                    $alias =& $quote;
+                    return $quote->total();
+                }
+                function referenceParameter(&$quote) {
+                    $quote = new Initial();
+                    return $quote->total();
+                }
+                function conditional($flag) {
+                    if ($flag) { $quote = new Initial(); }
+                    return $quote->total();
+                }
+                function importedExtract($values) {
+                    $quote = new Initial();
+                    fill($values);
+                    return $quote->total();
+                }
+                function privateMethod() {
+                    $quote = new Initial();
+                    return $quote->internal();
+                }
+                function duplicateClass() {
+                    $quote = new Duplicate();
+                    return $quote->total();
+                }
+                function dynamicMethod($method) {
+                    $quote = new Initial();
+                    return $quote->$method();
+                }
+                function abstractClass() {
+                    $quote = new AbstractQuote();
+                    return $quote->total();
+                }
+                function hiddenConstructor() {
+                    $quote = new HiddenConstructor();
+                    return $quote->total();
+                }
+                function constructorExpression() {
+                    $quote = new Initial() ?: new Other();
+                    return $quote->total();
+                }
+                function byReferenceArgument() {
+                    $quote = new Initial();
+                    settype($quote, 'string');
+                    return $quote->total();
+                }
+                function closureCapture() {
+                    $quote = new Initial();
+                    $assign = function () use (&$quote) { $quote = new Other(); };
+                    $assign();
+                    return $quote->total();
+                }
+                """);
+        Files.writeString(root.resolve("duplicate.php"), """
+                <?php
+                namespace Shop;
+                class Duplicate { public function unrelated() {} }
+                """);
+        List<String> handlers = List.of("reassigned", "aliased", "referenceParameter", "conditional", "importedExtract",
+                "privateMethod", "duplicateClass", "dynamicMethod", "abstractClass", "hiddenConstructor",
+                "constructorExpression", "byReferenceArgument", "closureCapture");
+        Map<String, String> entries = handlers.stream()
+                .collect(Collectors.toMap(name -> name.toLowerCase(Locale.ROOT), name -> "php:shop\\" + name));
+        Analysis.Report report = Analysis.scan(root, entries);
+        Queries queries = new Queries(report);
+        for (String alias : entries.keySet()) {
+            assertEquals(List.of(), queries.getApiFlow("entry:" + alias).get(0).calls(), alias);
+            assertTrue(report.diagnostics().stream().anyMatch(d -> d.contains("UNRESOLVED_CALL")
+                    && d.contains("php:shop\\" + alias)), alias);
+        }
+        assertTrue(report.diagnostics().stream().anyMatch(d -> d.contains("public instance declaration required")));
+        assertTrue(report.diagnostics().stream().anyMatch(d -> d.contains("duplicateclass")
+                && d.contains("receiver requires a unique concrete class")));
+        assertTrue(report.diagnostics().stream().anyMatch(d -> d.contains("abstractclass")
+                && d.contains("receiver requires a unique concrete class")));
+        assertTrue(report.diagnostics().stream().anyMatch(d -> d.contains("hiddenconstructor")
+                && d.contains("constructor is not public")));
     }
 }

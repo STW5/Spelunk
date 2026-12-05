@@ -7,6 +7,7 @@
 - [PHP 체크아웃 예제](../examples/php-legacy/checkout.php)는 스크립트, 포함 파일, 견적 함수 및 계산 함수 연결을 확인합니다. PHP CLI에서 수량 `7`, `0`, `-2`를 실행해 각각 `105`, `-1`, `-1`을 확인합니다.
 - PHP 테스트는 스캔에 의한 코드 미실행, 네임스페이스·별칭 연결, 모호한 이름과 동적 호출의 진단, 구문 오류, 함수 범위 밖 인용 오류를 확인합니다. 모델 연동 테스트는 규칙 외형과 근거 저장을 확인합니다.
 - 공개 Composer Semver 3.4.4에서 `Comparator::greaterThan`이 `Comparator::compare`를 호출하는 위치를 확인했습니다. `Semver::satisfies`의 객체 호출은 진단으로 남았습니다. PHP 8.4에서 버전 대소·동일 비교와 범위 밖 버전 입력의 결과 `true`, `false`, `false`를 독립 실행했습니다. 이 실행은 대표 동작 확인이며 라이브러리 전체의 일치율을 측정한 값은 아닙니다. [Composer Semver 3.4.4](https://github.com/composer/semver/tree/198166618906cb2de69b95d7d47e5fa8aa1b2b95)
+- 로컬 객체 추적을 적용한 뒤 같은 Composer Semver 소스와 진입점에서 `Comparator::compare`의 `Constraint::matchSpecific` 호출을 `Comparator.php:111`로 연결했습니다. 정적 프로퍼티에 캐시된 파서를 사용하는 `Semver::satisfies`는 계속 진단으로 표시합니다. PHP 8.4에서 기존 입력 세 건의 응답이 유지됐고, Gradle 테스트 104개와 Chromium에서 새 호출과 진단 표시를 확인했습니다. [Comparator 소스](https://github.com/composer/semver/blob/198166618906cb2de69b95d7d47e5fa8aa1b2b95/src/Comparator.php#L107) · [캐시를 사용하는 Semver 소스](https://github.com/composer/semver/blob/198166618906cb2de69b95d7d47e5fa8aa1b2b95/src/Semver.php#L32)
 
 ## 팀 파일럿에서 측정할 항목
 

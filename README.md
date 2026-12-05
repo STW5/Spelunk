@@ -57,6 +57,8 @@ java -jar build/libs/spelunk.jar web --spelunk.web.database=build/php.db
 
 정적으로 연결된 호출은 파일·줄을 제공하며 동적 호출은 진단에서 확인합니다. 분석 대상은 UTF-8로 저장된 `.php`와 `.inc` 파일입니다. 라이브러리 `vendor` 및 `tests` 디렉터리는 제외합니다. 실제 동작과의 비교 방법은 [분석 품질 검증](docs/analysis-quality.md)을 따릅니다.
 
+함수 또는 메서드 앞부분에서 `$service = new Service();`처럼 생성하고 이후 직접 호출에만 사용하는 객체는 해당 클래스의 공개 메서드까지 추적합니다. 조건부 대입, 참조 전달, 캐시나 프로퍼티로부터 얻는 객체는 진단에서 확인합니다. 기존 PHP 분석 DB의 호출 흐름을 갱신하려면 같은 진입점으로 다시 스캔합니다.
+
 ## AI 기반 규칙 분석
 
 `analyze`는 선택한 흐름의 Java 또는 PHP 소스와 분석 진단을 설정된 모델에 전달합니다. Java 흐름에 연결된 MyBatis SQL도 함께 보냅니다. 기본 모델 연결은 Claude Code CLI입니다. [모델 API 설정](docs/deployment.md#모델-api-설정)
