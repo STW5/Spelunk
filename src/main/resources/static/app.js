@@ -6,7 +6,8 @@
  */
 (function () {
   const $ = (id) => document.getElementById(id);
-  const TABS = ["flow", "sql", "rules", "lookup"];
+  const EVIDENCE_TABS = ["flow", "sql", "rules", "run"];
+  const TABS = [...EVIDENCE_TABS, "lookup"];
 
   const els = {
     snapshot: $("snapshot-status"),
@@ -46,6 +47,7 @@
     seq: 0, // bumps on every route selection; stale responses are dropped
     lookupSeq: 0,
     controller: null,
+    loadRun: null,
     lookupController: null,
   };
 
@@ -239,6 +241,7 @@
       if (on && focus) tab.focus();
     }
     writeHash();
+    if (name === "run") queueMicrotask(() => state.loadRun?.());
   }
 
   function initTabs() {
@@ -529,7 +532,8 @@
     els.head.hidden = true;
     els.empty.hidden = false;
     els.empty.textContent = message;
-    for (const t of ["flow", "sql", "rules"]) {
+    state.loadRun = null;
+    for (const t of EVIDENCE_TABS) {
       panelBody(t).replaceChildren();
       setState(panelState(t), null);
       $(`count-${t}`).textContent = "";
@@ -565,13 +569,14 @@
     const url = routeKey(route);
     const fresh = () => seq === state.seq;
 
-    for (const t of ["flow", "sql", "rules"]) {
+    for (const t of EVIDENCE_TABS) {
       panelBody(t).replaceChildren();
       $(`count-${t}`).textContent = "";
     }
     setState(panelState("flow"), "loading", "호출 흐름을 불러오는 중…");
     setState(panelState("sql"), "loading", "SQL과 테이블을 불러오는 중…");
     setState(panelState("rules"), "loading", "저장된 규칙을 불러오는 중…");
+    setState(panelState("run"), null);
     const retry = () => { if (fresh()) loadEvidence(route); };
 
     api("flow", { url }, controller.signal).then((body) => {
@@ -591,6 +596,22 @@
       if (!fresh() || e.name === "AbortError") return;
       setState(panelState("rules"), "error", `규칙을 불러오지 못했습니다. ${e.message}`, retry);
     });
+
+    const loadRun = () => {
+      if (!fresh()) return;
+      state.loadRun = null;
+      const runState = panelState("run");
+      panelBody("run").replaceChildren();
+      setState(runState, "loading", "저장된 실행 관찰을 불러오는 중…");
+      api("runs", { url }, controller.signal).then((body) => {
+        if (fresh()) renderRun(body, route, loadRun);
+      }, (e) => {
+        if (!fresh() || e.name === "AbortError") return;
+        setState(runState, "error", `실행 관찰을 불러오지 못했습니다. ${e.message}`, loadRun);
+      });
+    };
+    state.loadRun = loadRun;
+    if (state.tab === "run") loadRun();
   }
 
   // ------------------------------------------------------------ flow + sql
@@ -824,6 +845,107 @@
         checks.length
           ? [h("dt", { text: "검증" }), h("dd", null, h("ul", { class: "rule-checks" }, checks.map(checkItem)))]
           : null));
+  }
+
+  // ------------------------------------------------------------ recorded runs
+
+  const RUN_CALL_STATUS = {
+    matched: "양쪽에서 확인",
+    observed_only: "실행에서만 확인",
+    static_only: "정적 분석에만 있음",
+  };
+  const RUN_DB_STATUS = {
+    static_write: "정적 테이블·연산 일치",
+    not_in_static_writes: "정적 테이블·연산 근거 없음",
+    unavailable: "정적 비교 범위 밖",
+  };
+
+  function renderRun(body, route, retry) {
+    const st = panelState("run");
+    const out = panelBody("run");
+    const reports = Array.isArray(body.reports) ? body.reports : [];
+    const report = reports.find((candidate) => candidate.selector === routeKey(route)
+      && candidate.handler === route.handler);
+    if (body.status === "no_match") {
+      setState(st, "warn", "이 진입점과 일치하는 분석 결과가 없습니다.", retry);
+      return;
+    }
+    if (!report || !report.cases.length) {
+      setState(st, "warn", "이 핸들러에 저장된 실행 관찰이 없습니다.", retry);
+      out.append(block("실행 관찰 등록", null,
+        h("p", { text: "운영 CLI에서 관찰 JSON을 등록한 뒤 다시 조회하세요." }),
+        h("pre", { class: "run-json", text: "record-run <selector> <observations.json>" })));
+      return;
+    }
+
+    setState(st, null);
+    $("count-run").textContent = String(report.cases.length);
+    const casePicker = h("select", { id: "run-case-select" },
+      report.cases.map((item, index) => h("option", { value: index, text: item.id })));
+    const content = h("div", { class: "run-case-content" });
+    const selectCase = () => {
+      const observed = report.cases[Number(casePicker.value)];
+      content.replaceChildren(runCalls(observed.calls),
+        h("div", { class: "run-outcomes" },
+          block("관찰 응답", null, h("pre", { class: "run-json", text: JSON.stringify(observed.response, null, 2) })),
+          runDatabase(report, observed.databaseChanges)));
+    };
+    casePicker.addEventListener("change", selectCase);
+    out.append(block("실행 기록", report.suite,
+      h("div", { class: "run-case-picker" },
+        h("label", { for: "run-case-select", text: "실행 케이스" }), casePicker),
+      h("dl", { class: "run-meta" },
+        h("dt", { text: "소스 리비전" }), h("dd", { class: "mono", text: report.sourceRevision || "기록 없음" }),
+        h("dt", { text: "등록 시각" }), h("dd", { class: "mono", text: report.recordedAt || "기록 없음" }))),
+    content);
+    selectCase();
+  }
+
+  function runCalls(calls) {
+    return block("호출 비교", null,
+      h("p", { text: "실행에서만 확인된 호출은 분석 누락 후보입니다. 정적 분석에만 있는 호출은 이 케이스에서 실행되지 않았을 수 있습니다." }),
+      calls.length
+        ? h("div", { class: "table-wrap run-table" },
+            h("table", { class: "grid run-call-grid", role: "table", "aria-label": "케이스의 호출 비교" },
+              h("thead", { role: "rowgroup" }, h("tr", { role: "row" },
+                ["호출", "정적 소스 근거", "실행 횟수", "비교 결과"].map((label) => h("th", { role: "columnheader", scope: "col", text: label })))),
+              h("tbody", { role: "rowgroup" }, calls.map((call) => h("tr", { role: "row", dataset: { runCallStatus: call.status } },
+                h("td", { class: "mono wrap", role: "cell" }, h("span", { text: call.caller }), h("br"), "→ ", call.callee),
+                h("td", { class: "loc", role: "cell", dataset: { label: "정적 소스 근거" } }, call.locations.length
+                  ? h("ul", { class: "evidence" }, call.locations.map((location) => h("li", { text: location })))
+                  : "—"),
+                h("td", { class: "run-count", role: "cell", dataset: { label: "실행 횟수" }, text: call.observedCount }),
+                h("td", { role: "cell", dataset: { label: "비교 결과" } }, runBadge(call.status, RUN_CALL_STATUS)))))))
+        : h("p", { class: "run-table", text: "비교할 호출이 없습니다." }));
+  }
+
+  function runDatabase(report, changes) {
+    const staticTargets = report.staticWrites.map((table) => {
+      const operations = report.staticWriteOperations?.[table];
+      return Array.isArray(operations) && operations.length
+        ? `${table} (${operations.join(", ").toUpperCase()})`
+        : table;
+    });
+    const scope = report.databaseCoverage === "mybatis"
+      ? `정적 쓰기 대상 · ${staticTargets.length ? staticTargets.join(", ") : "확인된 대상 없음"}`
+      : "정적 SQL 근거가 제공되지 않는 진입점입니다.";
+    return block("관찰된 DB 변경", null,
+      h("p", { class: "run-db-scope", text: scope }),
+      changes.length
+        ? h("div", { class: "table-wrap run-table" },
+            h("table", { class: "grid", "aria-label": "케이스의 DB 변경" },
+              h("thead", null, h("tr", null,
+                ["테이블", "연산", "행 수", "정적 쓰기 비교"].map((label) => h("th", { scope: "col", text: label })))),
+              h("tbody", null, changes.map((change) => h("tr", { dataset: { runDbStatus: change.status } },
+                h("td", { class: "mono wrap", text: change.table }),
+                h("td", { text: String(change.operation).toUpperCase() }),
+                h("td", { class: "run-count", text: change.rows }),
+                h("td", null, runBadge(change.status, RUN_DB_STATUS)))))))
+        : h("p", { class: "run-table", text: "기록된 DB 변경이 없습니다." }));
+  }
+
+  function runBadge(status, labels) {
+    return h("span", { class: "run-badge", dataset: { status }, text: labels[status] || status });
   }
 
   // ------------------------------------------------------------ lookup

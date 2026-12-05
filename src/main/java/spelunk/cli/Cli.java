@@ -54,6 +54,8 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
             "  verify-rules <url> <mapping.json> <observations.json>",
             "                       compare characterization observations with stored rules and save the result",
             "  rules <selector>     stored business rules",
+            "  record-run <selector> <observations.json>  compare and save a recorded run",
+            "  runs <selector>      read a saved run comparison",
             "  diagnostics          analyzer and query diagnostics",
             "  usage                MCP usage summary (who/tool/count; arguments are never stored)",
             "  mcp                  run the MCP server on stdio",
@@ -152,6 +154,13 @@ public class Cli implements ApplicationRunner, ExitCodeGenerator {
                     return emit(out, service.businessRules(db, one(rest, "selector")));
                 case "analyze", "extract-rules":
                     return emit(out, service.extractRules(db, one(rest, "selector")));
+                case "record-run":
+                    if (rest.size() != 2) {
+                        throw new UsageException("expected <selector> <observations.json>");
+                    }
+                    return emit(out, service.recordRun(db, rest.get(0), Path.of(rest.get(1))));
+                case "runs":
+                    return emit(out, service.runtimeRuns(db, one(rest, "selector")));
                 case "verify-rules": {
                     if (rest.size() != 3) {
                         throw new UsageException("expected <url> <mapping.json> <observations.json>");

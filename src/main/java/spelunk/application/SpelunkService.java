@@ -214,6 +214,54 @@ public class SpelunkService {
         return rulesResponse(url, routes, store.loadRules(db, l.scanId(), routes));
     }
 
+    /** Loads observation comparisons scoped to the selected routes in the current scan. */
+    public synchronized Result runtimeRuns(Path db, String url) throws IOException {
+        Loaded loaded = load(db);
+        List<Queries.Flow> flows = loaded.queries().getApiFlow(url);
+        Map<Analysis.Route, String> saved = store.loadRuns(db, loaded.scanId(),
+                flows.stream().map(Queries.Flow::route).toList());
+        List<RunComparison.Report> reports = new ArrayList<>();
+        for (Queries.Flow flow : flows) {
+            String payload = saved.get(flow.route());
+            if (payload != null) {
+                RunComparison.Observation observation;
+                try {
+                    observation = json.readerFor(RunComparison.Observation.class)
+                            .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(payload);
+                } catch (JacksonException e) {
+                    throw new IOException("invalid saved runtime observation", e);
+                }
+                reports.add(RunComparison.compare(flow, observation));
+            }
+        }
+        return runtimeResponse(url, flows.isEmpty() ? "no_match" : "not_recorded", reports);
+    }
+
+    /** Imports observations for the operator's exact handler and scan. */
+    public Result recordRun(Path db, String selector, Path file) throws IOException {
+        Loaded loaded;
+        synchronized (this) {
+            loaded = load(db);
+        }
+        RunComparison.Observation observation = RunComparison.read(json, file);
+        if (!loaded.scanId().equals(observation.scanId())) {
+            throw new IOException("runtime observation scanId does not match the current scan");
+        }
+        List<Queries.Flow> selected = loaded.queries().getApiFlow(selector).stream()
+                .filter(flow -> observation.handler().equals(flow.route().methodId())).toList();
+        if (selected.isEmpty()) {
+            throw new IOException("runtime observation handler must match an entry for the supplied selector");
+        }
+        Queries.Flow flow = selectRuleFlow(selected, selector);
+        store.saveRun(db, loaded.scanId(), flow.route(), json.writeValueAsString(observation));
+        return runtimeResponse(selector, "not_recorded", List.of(RunComparison.compare(flow, observation)));
+    }
+
+    private static Result runtimeResponse(String selector, String emptyStatus, List<RunComparison.Report> reports) {
+        return new Result(Map.of("url", selector, "status", reports.isEmpty() ? emptyStatus : "ready",
+                "reports", reports), reports.size());
+    }
+
     private Result rulesResponse(String url, List<Analysis.Route> routes, Map<Analysis.Route, String> stored)
             throws IOException {
         List<Object> rules = new ArrayList<>();
@@ -324,9 +372,11 @@ public class SpelunkService {
         List<String> warnings = related(loaded.queries().diagnostics(), targets);
         BusinessRules.Extraction result = BusinessRules.extract(ruleModel, json, flow.route(), source, warnings);
         store.saveRules(db, loaded.scanId(), flow.route(), json.writeValueAsString(result));
-        Analysis.Route route = flow.route();
-        String selector = route.methodEntry() ? route.path() : route.httpMethod() + " " + route.path();
-        return businessRules(db, selector);
+        return businessRules(db, selector(flow.route()));
+    }
+
+    static String selector(Analysis.Route route) {
+        return route.methodEntry() ? route.path() : route.httpMethod() + " " + route.path();
     }
 
     private static Queries.Flow selectRuleFlow(List<Queries.Flow> flows, String url) throws IOException {

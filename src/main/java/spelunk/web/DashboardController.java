@@ -109,6 +109,13 @@ public class DashboardController {
         return query(project, "url", url, service::businessRules);
     }
 
+    @GetMapping("/runs")
+    public ResponseEntity<Map<String, Object>> runs(
+            @RequestParam(name = "project", required = false) String project,
+            @RequestParam(name = "url", required = false) String url) {
+        return query(project, "url", url, service::runtimeRuns);
+    }
+
     @GetMapping("/tables")
     public ResponseEntity<Map<String, Object>> tables(
             @RequestParam(name = "project", required = false) String project,

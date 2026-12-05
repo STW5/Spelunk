@@ -65,3 +65,40 @@ java -jar build/libs/spelunk.jar web --spelunk.web.database=build/spelunk.db
 같은 규칙의 모든 매핑이 일치하면 `verified`, 값이 다른 매핑이 하나라도 있으면 `mismatched`로 기록합니다. 매핑하지 않은 규칙은 `extracted`를 유지합니다. 관찰 파일에 기대 필드가 빠졌거나 추출 버전 또는 관찰의 소스 해시가 다르면 가져오기를 거부합니다. 성공한 가져오기는 해당 추출의 이전 매핑 결과를 교체합니다. 재스캔과 재추출은 이전 판정을 초기화합니다.
 
 이 상태는 기록된 조건과 필드의 일치 여부입니다. 화면 렌더링과 모든 입력 조합은 이 테스트의 범위 밖입니다. 기대값의 의미와 관찰 파일의 출처는 운영자가 검토합니다. [판정 방식의 근거](adr/0003-characterization-evidence.md)
+
+## 실행 관찰 가져오기
+
+실행 비교에는 테스트 환경에서 실제로 관찰한 호출, 응답, DB 변경을 기록합니다. `routes --db <프로젝트 DB>`의 `meta.scan_id`와 해당 진입점의 `handler`를 사용합니다. `sourceRevision`에는 실행한 리비전 또는 소스 해시를 기록합니다.
+
+```json
+{
+  "scanId": "<routes의 meta.scan_id>",
+  "handler": "php:checkout\\run",
+  "suite": "checkout-runtime-demo",
+  "sourceRevision": "<실행한 소스의 리비전 또는 해시>",
+  "cases": [
+    {
+      "id": "accepted-order",
+      "calls": [{"caller": "php:checkout\\run", "callee": "php:checkout\\writeorder"}],
+      "response": {"status": 201, "total": 30},
+      "databaseChanges": [{"table": "orders", "operation": "insert", "rows": 1}]
+    }
+  ]
+}
+```
+
+호출자로부터 피호출자로 이어지는 한 번의 관찰마다 `calls`에 넣습니다. 심볼 ID는 대시보드에 표시되는 형식과 맞춥니다. 응답은 JSON 객체로 기록합니다. DB 변경의 작업은 `insert`, `update`, `delete` 중 하나입니다. 해당 케이스에서 기록한 호출이나 DB 변경이 없으면 빈 배열을 사용합니다. 파일 한 개에 최대 1 MiB와 케이스 20개를 허용합니다.
+
+```sh
+java -jar build/libs/spelunk.jar record-run entry:checkout build/runtime-observations.json --db build/runtime-demo.db
+java -jar build/libs/spelunk.jar runs entry:checkout --db build/runtime-demo.db
+```
+
+현재 스캔과 핸들러가 같은 가져오기만 허용합니다. 성공한 가져오기는 그 진입점의 이전 실행 비교를 교체합니다. 재스캔하면 이전 기록이 초기화됩니다. 실행 비교 탭은 같은 DB를 볼 수 있는 사용자에게 관찰 응답과 DB 변경을 보여줍니다. 공유 가능한 값만 기록합니다.
+
+- **양쪽에서 확인**은 같은 호출자·피호출자 쌍을 양쪽에서 찾았음을 뜻합니다. 정적 위치와 실행 관찰 횟수를 함께 표시합니다.
+- **실행에서만 관찰**은 정적 호출 그래프에서 같은 쌍을 찾지 못했음을 뜻합니다.
+- **정적 분석에서만 발견**은 기록한 케이스에서 관찰되지 않았음을 뜻합니다. 다른 입력에서 실행되는 분기일 수 있습니다.
+- **DB 변경 비교**는 MyBatis 쓰기 근거의 테이블명과 작업 종류에 대응합니다. 행 수는 관찰값만 표시합니다. PHP나 SQL 근거가 없는 진입점에는 관찰한 변경을 표시하고 정적 비교 범위 밖임을 안내합니다.
+
+비교는 입력으로 제공된 호출 관계의 존재를 확인합니다. 실행 순서나 전체 실행 경로의 동치 여부를 판정하려면 별도의 검증이 필요합니다. 규칙의 기대값 비교는 기존 `verify-rules`에서 실행합니다. [재현 예제](runtime-comparison-demo.md) · [설계 결정](adr/0007-runtime-observations.md)
