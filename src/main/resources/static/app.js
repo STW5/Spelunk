@@ -73,7 +73,10 @@
   // routeKey is the selector sent to the server. The handler keeps duplicate HTTP
   // method and path rows distinct in the list.
   const routeKey = (r) => r.selector ?? `${r.httpMethod} ${r.path}`;
-  const routeMethod = (r) => r.kind === "method" ? "Java" : (r.httpMethod || "?").toUpperCase();
+  const routeMethod = (r) => {
+    if (r.kind === "method") return r.language === "php" ? "PHP" : "Java";
+    return (r.httpMethod || "?").toUpperCase();
+  };
   const routeId = (r) => `${routeKey(r)}\t${r.handler || ""}`;
 
   function findRoute(key, handler) {
@@ -641,6 +644,7 @@
       const calls = Array.isArray(f.calls) ? f.calls : [];
       const sql = Array.isArray(f.sql) ? f.sql : [];
       const tables = Array.isArray(f.tables) ? f.tables : [];
+      const php = r.language === "php";
       callCount += calls.length;
       sqlCount += sql.length;
 
@@ -648,13 +652,18 @@
       flowBody.append(
         h("div", { class: "summary" },
           h("span", { class: "stat" }, "호출", h("strong", { text: calls.length })),
-          h("span", { class: "stat" }, "SQL", h("strong", { text: sql.length })),
-          h("span", { class: "stat" }, "테이블", h("strong", { text: tables.length }))),
-        block("호출 트리", "핸들러에서 정적으로 도달하는 메서드와 SQL",
+          php ? null : h("span", { class: "stat" }, "SQL", h("strong", { text: sql.length })),
+          php ? null : h("span", { class: "stat" }, "테이블", h("strong", { text: tables.length }))),
+        block("호출 트리", php ? "진입점에서 정적으로 연결된 PHP 호출" : "핸들러에서 정적으로 도달하는 메서드와 SQL",
           tree.length
             ? h("div", { class: "tree", role: "list", "aria-label": "호출 트리" },
                 tree.map((line, i) => h("div", { class: "tree-line", role: "listitem", dataset: { kind: treeKind(line, i) }, text: line })))
             : h("p", { text: "추출된 호출이 없습니다." })));
+
+      if (php) {
+        sqlBody.append(block("SQL 분석 범위", null, h("p", { text: "SQL·테이블 조회는 MyBatis 분석에 적용됩니다." })));
+        continue;
+      }
 
       // sql tab
       sqlBody.append(
@@ -898,7 +907,7 @@
     const usages = Array.isArray(body.usages) ? body.usages : [];
     const out = panelBody("lookup");
     if (usages.length === 0) {
-      setState(panelState("lookup"), "warn", `${name} 테이블을 사용하는 진입점이 없습니다. 테이블 이름을 확인하세요.`);
+      setState(panelState("lookup"), "warn", `MyBatis 분석 결과에서 ${name} 테이블 사용처를 찾지 못했습니다.`);
       return;
     }
     out.append(block(`테이블 ${name}`, `진입점 ${body.routes ?? "?"}개 · 사용 ${usages.length}건`,
@@ -921,7 +930,7 @@
     const out = panelBody("lookup");
     if (routes.length === 0) {
       setState(panelState("lookup"), "warn",
-        `${target}에 도달하는 진입점이 없습니다. 메서드 ID(pkg.Type#name(T1,T2)) 또는 SQL ID인지 확인하세요.`);
+        `${target}에 도달하는 진입점을 찾지 못했습니다. Java 메서드, PHP 심볼 또는 SQL ID를 확인하세요.`);
       return;
     }
     out.append(block(`변경 영향 · ${target}`, `영향 진입점 ${body.affected ?? routes.length}개`,

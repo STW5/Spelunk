@@ -28,6 +28,15 @@ public final class Analysis {
 
     public record Call(String callerId, String calleeId, Location location) {}
 
+    interface SourceSymbol {
+        String id();
+        String file();
+        int line();
+        int lastLine();
+        boolean hasBody();
+        String text();
+    }
+
     public record TableAccess(String table, String access) {}
 
     public record Sql(String id, String operation, String text, Location location, List<TableAccess> tables) {
@@ -45,13 +54,13 @@ public final class Analysis {
         }
     }
 
-    record RuleSnapshot(Report report, Map<String, JavaFlow.MethodSource> methodSources) {}
+    record RuleSnapshot(Report report, Map<String, ? extends SourceSymbol> methodSources) {}
 
     public static Report scan(Path root) throws IOException {
         return scan(root, Map.of());
     }
 
-    /** Includes registered Java methods as entry points alongside any HTTP routes in the source tree. */
+    /** Includes registered Java and PHP symbols as entry points alongside any automatic HTTP routes. */
     public static Report scan(Path root, Map<String, String> entries) throws IOException {
         return scan(root, null, entries).report();
     }
@@ -71,27 +80,36 @@ public final class Analysis {
         if (!Files.isDirectory(sourceRoot)) {
             throw new IOException("Source root is not a directory: " + sourceRoot);
         }
-        Map<String, String> orderedEntries = new TreeMap<>();
+        Map<String, String> javaEntries = new TreeMap<>();
+        Map<String, String> phpEntries = new TreeMap<>();
         for (Map.Entry<String, String> entry : entries.entrySet()) {
             String alias = entry.getKey();
             if (alias == null || !ENTRY_ALIAS.matcher(alias).matches()) {
                 throw new IOException("invalid entry alias. Use 1 to 80 lowercase letters, digits, dots, underscores "
                         + "or hyphens, beginning with a letter or digit");
             }
-            orderedEntries.put(alias, entry.getValue());
+            String id = entry.getValue();
+            (isPhpSymbol(id) ? phpEntries : javaEntries).put(alias, id);
         }
 
         List<Route> routes = new ArrayList<>();
         List<Call> calls = new ArrayList<>();
         List<Sql> sql = new ArrayList<>();
         List<String> diagnostics = new ArrayList<>();
-        Map<String, JavaFlow.MethodSource> methodSources = Map.of();
+        Map<String, SourceSymbol> methodSources = new LinkedHashMap<>();
         if (methods == null) {
-            JavaFlow.scan(sourceRoot, routes, calls, diagnostics, orderedEntries);
+            JavaFlow.scan(sourceRoot, routes, calls, diagnostics, javaEntries);
         } else {
-            methodSources = JavaFlow.scanWithSources(sourceRoot, routes, calls, diagnostics, methods, orderedEntries);
+            methodSources.putAll(JavaFlow.scanWithSources(sourceRoot, routes, calls, diagnostics, methods, javaEntries));
+        }
+        if (!phpEntries.isEmpty()) {
+            methodSources.putAll(PhpFlow.scan(sourceRoot, routes, calls, diagnostics, phpEntries, methods));
         }
         MyBatisScan.scan(sourceRoot, sql, diagnostics);
         return new RuleSnapshot(new Report(routes, calls, sql, diagnostics), methodSources);
+    }
+
+    public static boolean isPhpSymbol(String id) {
+        return id != null && id.startsWith("php:") && id.length() > "php:".length();
     }
 }
