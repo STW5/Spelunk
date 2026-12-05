@@ -21,3 +21,9 @@ demo/
 .vscode/
 .DS_Store
 .claude/settings.local.json
+CLAUDE.local.md
+
+# Local secrets (share key names through .env.example)
+.env
+.env.*
+!.env.example
