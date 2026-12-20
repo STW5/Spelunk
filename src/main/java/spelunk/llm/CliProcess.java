@@ -58,16 +58,16 @@ final class CliProcess {
             throw new IOException(label + " could not be started");
         }
 
-        BoundedSink out = new BoundedSink(maxResponseBytes);
-        BoundedSink err = new BoundedSink(STDERR_LIMIT);
         AtomicBoolean overflow = new AtomicBoolean();
-        Thread writer = daemon("cli-stdin", () -> writeAll(process.getOutputStream(), input));
-        Thread outReader = daemon("cli-stdout", () -> {
-            if (!out.drain(process.getInputStream())) {
-                overflow.set(true);
-                kill(process);
-            }
+        // An oversized response is useless, so stop the child as soon as stdout passes the cap.
+        BoundedSink out = new BoundedSink(maxResponseBytes, () -> {
+            overflow.set(true);
+            kill(process);
         });
+        // stderr is only a diagnostic stream: keep the first part and discard the rest.
+        BoundedSink err = new BoundedSink(STDERR_LIMIT, null);
+        Thread writer = daemon("cli-stdin", () -> writeAll(process.getOutputStream(), input));
+        Thread outReader = daemon("cli-stdout", () -> out.drain(process.getInputStream()));
         Thread errReader = daemon("cli-stderr", () -> err.drain(process.getErrorStream()));
         writer.start();
         outReader.start();
@@ -153,30 +153,38 @@ final class CliProcess {
     private static final class BoundedSink {
         private final int limit;
         private final ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        private final Runnable onOverflow;
         private volatile boolean truncated;
 
-        BoundedSink(int limit) {
+        BoundedSink(int limit, Runnable onOverflow) {
             this.limit = limit;
+            this.onOverflow = onOverflow;
         }
 
-        /** @return false when the stream exceeded the limit */
+        /** Reads to end of stream; past the limit, bytes are discarded. @return false when truncated */
         boolean drain(InputStream in) {
             byte[] chunk = new byte[8192];
             try (in) {
                 int n;
                 while ((n = in.read(chunk)) != -1) {
+                    if (truncated) {
+                        continue; // keep the pipe empty so the child never blocks on a full buffer
+                    }
                     int room = limit - buf.size();
                     if (n > room) {
                         buf.write(chunk, 0, Math.max(room, 0));
                         truncated = true;
-                        return false;
+                        if (onOverflow != null) {
+                            onOverflow.run();
+                        }
+                        continue;
                     }
                     buf.write(chunk, 0, n);
                 }
             } catch (IOException ignored) {
                 // Stream closed because the process was killed.
             }
-            return true;
+            return !truncated;
         }
 
         boolean truncated() {

@@ -79,6 +79,7 @@ class AntigravityRuleModelTest {
         assertEquals(MODEL, flag(args, "--model"));
         assertEquals("plan", flag(args, "--mode"));
         assertTrue(args.contains("--sandbox"), "--sandbox");
+        assertTrue(args.contains("--no-server"), "must not attach to the operator's shared agy server");
         assertEquals("json", flag(args, "--output-format"));
         assertEquals("{\"type\":\"object\",\"properties\":{\"rules\":{\"type\":\"array\"}}}", flag(args, "--json-schema"));
         assertFalse(args.contains("-p"), "prompt must be piped on stdin, not passed with -p");
@@ -187,6 +188,14 @@ class AntigravityRuleModelTest {
                 () -> new AntigravityRuleModel(List.of(" "), MODEL, Duration.ofSeconds(1), 1));
         assertThrows(IllegalArgumentException.class,
                 () -> new AntigravityRuleModel(List.of(), MODEL, Duration.ofSeconds(1), 1));
+    }
+
+    @Test
+    void slashPromptIsRejectedBeforeLaunch() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> model("success").extract("  /some-skill " + PROMPT, SCHEMA));
+        assertEquals("Rule prompt must not start with a slash", e.getMessage());
+        assertFalse(Files.exists(tmp.resolve("args.txt")), "agy must not be started");
     }
 
     @Test

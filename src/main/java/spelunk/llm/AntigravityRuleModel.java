@@ -26,8 +26,9 @@ import tools.jackson.databind.json.JsonMapper;
  * ({@code --json-schema}). The {@code structured_output} value of that result is returned as
  * compact JSON.
  *
- * <p>The child runs in read-only plan mode with terminal sandboxing, in an empty temporary working
- * directory. Gemini API key variables are removed from its environment so a bring-your-own-key
+ * <p>The child runs in read-only plan mode with terminal sandboxing and an embedded server, in an
+ * empty temporary working directory. agy has no switch that removes its tools, so these modes are
+ * the isolation boundary; headless runs fail instead of waiting when a tool needs permission. Gemini API key variables are removed from its environment so a bring-your-own-key
  * setup can never route extraction to a billed API. Authentication is left to {@code agy login};
  * this class never reads or passes credentials. Limits and error reporting follow
  * {@link CliProcess}.
@@ -83,6 +84,10 @@ class AntigravityRuleModel implements RuleModel {
         if (prompt == null || prompt.isBlank()) {
             throw new IllegalArgumentException("Rule prompt must not be blank");
         }
+        if (prompt.stripLeading().startsWith("/")) {
+            // agy would expand a leading slash as a command or skill (expansion stays on for plan mode).
+            throw new IllegalArgumentException("Rule prompt must not start with a slash");
+        }
         String schema = compactSchema(jsonSchema);
         Path workDir = Files.createTempDirectory("spelunk-agy-");
         try {
@@ -97,11 +102,13 @@ class AntigravityRuleModel implements RuleModel {
     /**
      * Flags follow `agy --help` (1.6.x). No {@code -p}: the prompt is piped on stdin so source code
      * never appears in the process list. Slash-command expansion stays on because plan mode depends
-     * on it; the prompt always starts with fixed instructions, never with a slash.
+     * on it, and {@link #extract} rejects a prompt that starts with a slash. {@code --no-server}
+     * keeps each call off the operator's shared agy server and its sessions.
      */
     List<String> command(String schema) {
         List<String> cmd = new ArrayList<>(launcher);
         cmd.addAll(List.of(
+                "--no-server",
                 "--model", model,
                 "--mode", "plan",
                 "--sandbox",
