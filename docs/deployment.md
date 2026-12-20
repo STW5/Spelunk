@@ -70,12 +70,18 @@ PHP를 스캔하거나 해당 스캔을 기준으로 AI 분석을 갱신하는 �
 
 | CLI 환경변수 | 값 |
 | --- | --- |
-| `SPELUNK_LLM_PROVIDER` | 기본값 `claude-code`. HTTP 모델 호출은 `openai-compatible` |
+| `SPELUNK_LLM_PROVIDER` | 기본값 `claude-code`. HTTP 모델 호출은 `openai-compatible`, Antigravity CLI는 `antigravity` |
 | `SPELUNK_LLM_ENDPOINT` | 기본값 `https://api.openai.com/v1/chat/completions`. 호환 사내 게이트웨이의 전체 HTTPS URL도 가능. 로컬 검증에서 리터럴 루프백 HTTP 허용 |
 | `SPELUNK_LLM_MODEL` | `json_schema` 구조화 출력을 지원하는 모델 ID. API 방식에 필수 |
 | `SPELUNK_LLM_API_KEY` | API 방식에 필수인 Bearer 토큰. 배포 환경의 시크릿으로 주입 |
 | `SPELUNK_LLM_TIMEOUT` | 기본값 `PT2M` |
 | `SPELUNK_LLM_MAX_RESPONSE_BYTES` | 기본값 1,048,576바이트 |
+| `SPELUNK_ANTIGRAVITY_EXECUTABLE` | Antigravity CLI 실행 파일. 기본값 `agy` |
+| `SPELUNK_ANTIGRAVITY_MODEL` | 기본값 `gemini-helium-high`. 사용 가능한 목록은 `agy models`로 확인 |
+| `SPELUNK_ANTIGRAVITY_TIMEOUT` | 기본값 `PT5M` |
+| `SPELUNK_ANTIGRAVITY_MAX_RESPONSE_BYTES` | 기본값 1,048,576바이트 |
+
+`antigravity`는 `brew install --cask antigravity-cli`로 설치한 뒤 `agy login`으로 개인 Google 계정에 로그인해 사용합니다. Google AI 플랜 쿼터를 쓰므로 토큰당 과금이 없으며, 무료·Google AI Plus 등급은 주간 쿼터로 Gemini Helium·Hydrogen 모델을 사용할 수 있습니다. [플랜 안내](https://antigravity.google/docs/plans/) 남은 쿼터는 `agy usage`로 확인합니다. 실행할 때 프롬프트는 stdin으로만 전달해 프로세스 목록에 소스가 나타나지 않게 하고, 빈 임시 폴더에서 `--mode plan --sandbox`로 띄웁니다. `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_APPLICATION_CREDENTIALS`는 자식 환경에서 제거해 과금 API로 넘어가지 않게 하며, 응답의 `structured_output`만 사용하고 오류 시 원문을 메시지에 넣지 않습니다.
 
 모델 호출은 `response_format.type=json_schema`와 `strict=true`를 사용합니다. 거부, 미완료 응답, 근거 범위를 벗어난 인용은 실패 처리하고 저장 결과를 유지합니다. [Chat Completions API](https://developers.openai.com/api/reference/resources/chat) · [구조화 출력 가이드](https://developers.openai.com/api/docs/guides/structured-outputs)
 
