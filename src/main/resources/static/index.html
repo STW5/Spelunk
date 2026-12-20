@@ -13,7 +13,7 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-name">Spelunk</span>
-      <span class="brand-sub">레거시 코드 분석</span>
+      <span class="brand-sub">코드 탐색</span>
     </div>
     <div id="project-picker" class="project" hidden>
       <label id="project-label" class="project-label" for="project-select">프로젝트</label>
@@ -26,80 +26,102 @@
   <main class="layout">
     <aside class="routes" aria-labelledby="routes-title">
       <div class="routes-head">
-        <h2 id="routes-title">진입점</h2>
+        <h2 id="routes-title">기능 탐색</h2>
         <span id="route-count" class="count" aria-live="polite"></span>
       </div>
-      <label class="search">
-        <span class="visually-hidden">진입점 검색</span>
-        <input id="route-search" type="search" placeholder="경로, 별칭, 메서드 검색 ( / )"
-               autocomplete="off" spellcheck="false" aria-controls="route-list" aria-describedby="route-count">
-      </label>
-      <div id="routes-state" class="state" role="status" aria-live="polite"></div>
-      <ul id="route-list" class="route-list" aria-label="진입점 목록"></ul>
+      <button type="button" id="routes-toggle" class="routes-toggle" aria-expanded="false" aria-controls="routes-content">기능 탐색</button>
+      <div id="routes-content" class="routes-content">
+        <label class="search">
+          <span class="visually-hidden">진입점 검색</span>
+          <input id="route-search" type="search" placeholder="경로 또는 메서드 검색"
+                 autocomplete="off" spellcheck="false" aria-controls="route-list" aria-describedby="route-count">
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <div id="routes-state" class="state" role="status" aria-live="polite"></div>
+        <ul id="route-list" class="route-list" aria-label="진입점 목록"></ul>
+      </div>
     </aside>
 
     <section id="detail" class="detail" tabindex="-1" aria-labelledby="detail-path">
-      <header class="detail-head" id="detail-head" hidden>
-        <div class="detail-title">
-          <span id="detail-method" class="method"></span>
-          <h1 id="detail-path" class="mono"></h1>
+      <div class="detail-inner">
+        <header class="detail-head" id="detail-head" hidden>
+          <div class="detail-title">
+            <span id="detail-method" class="method"></span>
+            <h1 id="detail-path" class="mono"></h1>
+          </div>
+          <details class="source-details">
+            <summary>진입점 소스</summary>
+            <dl class="detail-meta">
+              <div><dt>핸들러</dt><dd id="detail-handler" class="mono"></dd></div>
+              <div><dt>선언 위치</dt><dd id="detail-at" class="mono"></dd></div>
+            </dl>
+          </details>
+          <p id="detail-variants" class="variants" hidden></p>
+          <div id="link-notice" class="state" role="status"></div>
+        </header>
+
+        <div id="detail-empty" class="state empty">탐색 목록에서 기능을 선택하세요.</div>
+
+        <div id="detail-tabs" class="tabs" role="tablist" aria-label="기능 분석" hidden>
+          <button role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">개요</button>
+          <button role="tab" id="tab-flow" aria-controls="panel-flow" aria-selected="false" tabindex="-1" data-tab="flow">호출 흐름 <span class="tab-count" id="count-flow"></span></button>
+          <button role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false" tabindex="-1" data-tab="review">검토</button>
+          <button role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false" tabindex="-1" data-tab="sql">SQL·테이블 <span class="tab-count" id="count-sql"></span></button>
+          <button role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1" data-tab="rules">비즈니스 규칙 <span class="tab-count" id="count-rules"></span></button>
+          <button role="tab" id="tab-run" aria-controls="panel-run" aria-selected="false" tabindex="-1" data-tab="run">실행 비교 <span class="tab-count" id="count-run"></span></button>
+          <button role="tab" id="tab-lookup" aria-controls="panel-lookup" aria-selected="false" tabindex="-1" data-tab="lookup">조회</button>
         </div>
-        <dl class="detail-meta">
-          <div><dt>핸들러</dt><dd id="detail-handler" class="mono"></dd></div>
-          <div><dt>선언 위치</dt><dd id="detail-at" class="mono"></dd></div>
-        </dl>
-        <p id="detail-variants" class="variants" hidden></p>
-      </header>
 
-      <div id="detail-empty" class="state empty">왼쪽 목록에서 진입점을 선택하세요.</div>
-
-      <div class="tabs" role="tablist" aria-label="근거 보기">
-        <button role="tab" id="tab-flow" aria-controls="panel-flow" aria-selected="true" data-tab="flow">호출 흐름 <span class="tab-count" id="count-flow"></span></button>
-        <button role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false" tabindex="-1" data-tab="sql">SQL·테이블 <span class="tab-count" id="count-sql"></span></button>
-        <button role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" tabindex="-1" data-tab="rules">비즈니스 규칙 <span class="tab-count" id="count-rules"></span></button>
-        <button role="tab" id="tab-run" aria-controls="panel-run" aria-selected="false" tabindex="-1" data-tab="run">실행 비교 <span class="tab-count" id="count-run"></span></button>
-        <button role="tab" id="tab-lookup" aria-controls="panel-lookup" aria-selected="false" tabindex="-1" data-tab="lookup">조회</button>
-      </div>
-
-      <div id="panel-flow" class="panel" role="tabpanel" aria-labelledby="tab-flow" tabindex="0">
-        <div class="state" data-state="flow" role="status" aria-live="polite"></div>
-        <div class="panel-body" data-body="flow"></div>
-      </div>
-
-      <div id="panel-sql" class="panel" role="tabpanel" aria-labelledby="tab-sql" tabindex="0" hidden>
-        <div class="state" data-state="sql" role="status" aria-live="polite"></div>
-        <div class="panel-body" data-body="sql"></div>
-      </div>
-
-      <div id="panel-rules" class="panel" role="tabpanel" aria-labelledby="tab-rules" tabindex="0" hidden>
-        <div class="state" data-state="rules" role="status" aria-live="polite"></div>
-        <div class="panel-body" data-body="rules"></div>
-      </div>
-
-      <div id="panel-run" class="panel" role="tabpanel" aria-labelledby="tab-run" tabindex="0" hidden>
-        <div class="state" data-state="run" role="status" aria-live="polite"></div>
-        <div class="panel-body" data-body="run"></div>
-      </div>
-
-      <div id="panel-lookup" class="panel" role="tabpanel" aria-labelledby="tab-lookup" tabindex="0" hidden>
-        <div class="lookup-forms">
-          <form id="table-form" class="lookup-form">
-            <label for="table-name">테이블 사용처</label>
-            <div class="field">
-              <input id="table-name" name="name" class="mono" placeholder="예: ACCOUNT" autocomplete="off" spellcheck="false" required>
-              <button type="submit" class="btn">조회</button>
-            </div>
-          </form>
-          <form id="impact-form" class="lookup-form">
-            <label for="impact-target">변경 영향 범위</label>
-            <div class="field">
-              <input id="impact-target" name="target" class="mono" placeholder="메서드 ID 또는 SQL ID" autocomplete="off" spellcheck="false" required>
-              <button type="submit" class="btn">조회</button>
-            </div>
-          </form>
+        <div id="panel-overview" class="panel overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+          <div class="state" data-state="overview" role="status" aria-live="polite"></div>
+          <div class="panel-body" data-body="overview"></div>
         </div>
-        <div class="state" data-state="lookup" role="status" aria-live="polite"></div>
-        <div class="panel-body" data-body="lookup"></div>
+
+        <div id="panel-review" class="panel" role="tabpanel" aria-labelledby="tab-review" tabindex="0" hidden>
+          <div class="state" data-state="review" role="status" aria-live="polite"></div>
+          <div class="panel-body" data-body="review"></div>
+        </div>
+
+        <div id="panel-flow" class="panel" role="tabpanel" aria-labelledby="tab-flow" tabindex="0" hidden>
+          <div class="state" data-state="flow" role="status" aria-live="polite"></div>
+          <div class="panel-body" data-body="flow"></div>
+        </div>
+
+        <div id="panel-sql" class="panel" role="tabpanel" aria-labelledby="tab-sql" tabindex="0" hidden>
+          <div class="state" data-state="sql" role="status" aria-live="polite"></div>
+          <div class="panel-body" data-body="sql"></div>
+        </div>
+
+        <div id="panel-rules" class="panel" role="tabpanel" aria-labelledby="tab-rules" tabindex="0" hidden>
+          <div class="state" data-state="rules" role="status" aria-live="polite"></div>
+          <div class="panel-body" data-body="rules"></div>
+        </div>
+
+        <div id="panel-run" class="panel" role="tabpanel" aria-labelledby="tab-run" tabindex="0" hidden>
+          <div class="state" data-state="run" role="status" aria-live="polite"></div>
+          <div class="panel-body" data-body="run"></div>
+        </div>
+
+        <div id="panel-lookup" class="panel" role="tabpanel" aria-labelledby="tab-lookup" tabindex="0" hidden>
+          <div class="lookup-forms">
+            <form id="table-form" class="lookup-form">
+              <label for="table-name">테이블 사용처</label>
+              <div class="field">
+                <input id="table-name" name="name" class="mono" placeholder="예: ACCOUNT" autocomplete="off" spellcheck="false" required>
+                <button type="submit" class="btn">조회</button>
+              </div>
+            </form>
+            <form id="impact-form" class="lookup-form">
+              <label for="impact-target">변경 영향 범위</label>
+              <div class="field">
+                <input id="impact-target" name="target" class="mono" placeholder="메서드 ID 또는 SQL ID" autocomplete="off" spellcheck="false" required>
+                <button type="submit" class="btn">조회</button>
+              </div>
+            </form>
+          </div>
+          <div class="state" data-state="lookup" role="status" aria-live="polite"></div>
+          <div class="panel-body" data-body="lookup"></div>
+        </div>
       </div>
     </section>
   </main>

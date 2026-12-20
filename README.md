@@ -19,7 +19,7 @@ JDK 17 이상이 필요합니다. Spring Boot 4.2.0 애플리케이션은 Gradle
 java -jar build/libs/spelunk.jar web --spelunk.web.database=build/spelunk.db
 ```
 
-진입점을 선택하면 호출 흐름, 연결된 SQL, 읽고 쓰는 테이블과 저장된 규칙의 파일·줄 근거를 볼 수 있습니다. 테이블 이름, Java 메서드 또는 MyBatis SQL ID를 검색해 영향 범위를 확인할 수 있습니다. 팀 서버에 여러 프로젝트의 분석 DB를 등록하면 브라우저에서 프로젝트를 전환할 수 있습니다. [웹 배포와 프로젝트 등록](docs/deployment.md#여러-프로젝트-등록)
+기능을 선택하면 **개요**에서 입력·분기·결과의 규칙 근거와 진입점의 직접 호출을 확인할 수 있습니다. **호출 흐름**에서 전체 트리와 연결된 SQL을 펼칩니다. **검토**에서는 규칙의 검증 판정, 확정하지 못한 호출, 실행에서만 관찰된 호출을 함께 확인합니다. 실행 순서와 응답은 등록한 케이스의 **실행 비교**에 표시됩니다. 테이블 이름, Java 메서드 또는 MyBatis SQL ID를 검색해 영향 범위를 확인할 수 있습니다. 팀 서버에 여러 프로젝트의 분석 DB를 등록하면 브라우저에서 프로젝트를 전환할 수 있습니다. [웹 배포와 프로젝트 등록](docs/deployment.md#여러-프로젝트-등록)
 
 ## 운영 CLI
 
@@ -67,6 +67,13 @@ java -jar build/libs/spelunk.jar web --spelunk.web.database=build/php.db
 SPELUNK_LLM_PROVIDER=openai-compatible \
   java -jar build/libs/spelunk.jar analyze entry:tcp-quote --db build/tcp.db
 java -jar build/libs/spelunk.jar rules entry:tcp-quote --db build/tcp.db
+```
+
+토큰당 과금 없이 실행하려면 Antigravity CLI를 설치(`brew install --cask antigravity-cli`)하고 `agy login`으로 개인 Google 계정에 로그인합니다. Google AI 플랜 쿼터를 사용하며, 남은 쿼터는 `agy usage`로 확인합니다.
+
+```sh
+SPELUNK_LLM_PROVIDER=antigravity \
+  java -jar build/libs/spelunk.jar analyze 'POST /order/new' --db build/spelunk.db
 ```
 
 `analyze`에 `'POST /order/new'` 같은 HTTP 선택자도 사용할 수 있습니다. 기존 `extract-rules` 명령은 같은 동작을 합니다. 모델에서 받은 입력, 출력, 분기, 상태 전이, 예외는 제출한 근거 안의 파일·줄인지 검사한 뒤 SQLite에 저장합니다. 유형, 근거 개수, 인용 범위가 맞지 않는 규칙은 그 규칙만 제외하고 응답 내 번호와 사유를 `rejectedRules`에 남깁니다. 응답 구조가 잘못됐거나 모든 규칙이 제외되면 저장하지 않고 기존 결과를 유지합니다. Java 근거는 `source`로 표시하고, 재구성된 SQL 근거는 `rendered_sql`로 표시해 매퍼 선언 위치를 가리킵니다.
