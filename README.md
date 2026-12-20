@@ -69,6 +69,13 @@ SPELUNK_LLM_PROVIDER=openai-compatible \
 java -jar build/libs/spelunk.jar rules entry:tcp-quote --db build/tcp.db
 ```
 
+토큰당 과금 없이 실행하려면 Antigravity CLI를 설치(`brew install --cask antigravity-cli`)하고 `agy login`으로 개인 Google 계정에 로그인합니다. Google AI 플랜 쿼터를 사용하며, 남은 쿼터는 `agy usage`로 확인합니다.
+
+```sh
+SPELUNK_LLM_PROVIDER=antigravity \
+  java -jar build/libs/spelunk.jar analyze 'POST /order/new' --db build/spelunk.db
+```
+
 `analyze`에 `'POST /order/new'` 같은 HTTP 선택자도 사용할 수 있습니다. 기존 `extract-rules` 명령은 같은 동작을 합니다. 모델에서 받은 입력, 출력, 분기, 상태 전이, 예외는 제출한 근거 안의 파일·줄인지 검사한 뒤 SQLite에 저장합니다. Java 근거는 `source`로 표시하고, 재구성된 SQL 근거는 `rendered_sql`로 표시해 매퍼 선언 위치를 가리킵니다.
 
 새 규칙은 `extracted`로 저장됩니다. 테스트 기대값과 실제 관찰값을 비교한 뒤에 검증 판정이 붙습니다. 웹, `rules`, MCP 조회는 저장소를 읽습니다. `not_extracted`는 해당 진입점에 저장된 추출 결과가 없음을 뜻하며, 재스캔하면 해당 DB의 기존 규칙이 초기화됩니다. [규칙 검증 안내](docs/verification.md)
