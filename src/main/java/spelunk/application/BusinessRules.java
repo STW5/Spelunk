@@ -77,17 +77,33 @@ final class BusinessRules {
         }
     }
 
+    /**
+     * A model rule left out of the saved extraction because its fields or citations failed validation.
+     *
+     * @param responseIndex 1-based position of the rule in the model response
+     */
+    record Rejected(int responseIndex, String reason) {}
+
     record Extraction(String model, String extractedAt, String sourceDigest, List<Finding> rules,
-                      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<RuleVerification.Check> verifications) {
+                      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<RuleVerification.Check> verifications,
+                      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Rejected> rejected) {
         Extraction {
             rules = List.copyOf(rules);
             verifications = verifications == null ? List.of() : List.copyOf(verifications);
+            rejected = rejected == null ? List.of() : List.copyOf(rejected);
         }
 
         Extraction(String model, String extractedAt, String sourceDigest, List<Finding> rules) {
-            this(model, extractedAt, sourceDigest, rules, List.of());
+            this(model, extractedAt, sourceDigest, rules, List.of(), List.of());
+        }
+
+        /** Same extraction with new verification checks; rejected model rules stay recorded. */
+        Extraction withVerifications(List<RuleVerification.Check> checks) {
+            return new Extraction(model, extractedAt, sourceDigest, rules, checks, rejected);
         }
     }
+
+    private record Validated(List<Finding> rules, List<Rejected> rejected) {}
 
     private BusinessRules() {}
 
@@ -126,10 +142,16 @@ final class BusinessRules {
             throw new IOException("rule source exceeds " + MAX_PROMPT_LENGTH + " characters; choose a narrower entry point");
         }
         String response = model.extract(prompt, MODEL_SCHEMA);
-        return new Extraction(model.id(), Instant.now().toString(), digest(source), validated(json, response, sources));
+        Validated checked = validated(json, response, sources);
+        return new Extraction(model.id(), Instant.now().toString(), digest(source), checked.rules(), List.of(),
+                checked.rejected());
     }
 
-    private static List<Finding> validated(JsonMapper json, String response, List<RuleSource.Snippet> sources)
+    /**
+     * Keeps the rules whose fields and citations check out. A structurally invalid response, too many
+     * rules, or a response where every rule fails is rejected as a whole so the previous result stays.
+     */
+    private static Validated validated(JsonMapper json, String response, List<RuleSource.Snippet> sources)
             throws IOException {
         JsonNode document;
         try {
@@ -152,42 +174,66 @@ final class BusinessRules {
             byKey.put(source.key(), source);
         }
         List<Finding> out = new ArrayList<>();
+        List<Rejected> rejected = new ArrayList<>();
+        int index = 0;
         for (JsonNode rule : rules) {
-            String type = text(rule, "type", 32, false);
-            if (!TYPES.contains(type)) {
-                throw invalid("unknown rule type");
+            index++;
+            try {
+                out.add(finding(rule, byKey));
+            } catch (InvalidRule e) {
+                rejected.add(new Rejected(index, e.getMessage()));
             }
-            JsonNode cited = rule.path("evidence");
-            if (!cited.isArray() || cited.isEmpty() || cited.size() > 16) {
-                throw invalid("a rule must cite between 1 and 16 evidence locations");
-            }
-            Set<Evidence> evidence = new LinkedHashSet<>();
-            for (JsonNode reference : cited) {
-                RuleSource.Snippet snippet = byKey.get(text(reference, "sourceId", 80, false));
-                JsonNode line = reference.path("line");
-                if (snippet == null || !line.isIntegralNumber() || !line.canConvertToInt()
-                        || line.asInt() < snippet.location().line() || line.asInt() > snippet.lastLine()) {
-                    throw invalid("evidence points outside the submitted source");
-                }
-                evidence.add(new Evidence(snippet.location().file(), line.asInt(), snippet.target(),
-                        snippet.kind().wireName()));
-            }
-            out.add(new Finding(type, text(rule, "subject", 1000, false), text(rule, "condition", 2000, true),
-                    text(rule, "outcome", 2000, false), new ArrayList<>(evidence)));
         }
-        return out;
+        if (out.isEmpty() && !rejected.isEmpty()) {
+            throw invalid(rejected.get(0).reason());
+        }
+        return new Validated(out, rejected);
     }
 
-    private static String text(JsonNode node, String field, int limit, boolean blankAllowed) throws IOException {
+    private static Finding finding(JsonNode rule, Map<String, RuleSource.Snippet> byKey) throws InvalidRule {
+        if (!rule.isObject()) {
+            throw new InvalidRule("expected a rule object");
+        }
+        String type = text(rule, "type", 32, false);
+        if (!TYPES.contains(type)) {
+            throw new InvalidRule("unknown rule type");
+        }
+        JsonNode cited = rule.path("evidence");
+        if (!cited.isArray() || cited.isEmpty() || cited.size() > 16) {
+            throw new InvalidRule("a rule must cite between 1 and 16 evidence locations");
+        }
+        Set<Evidence> evidence = new LinkedHashSet<>();
+        for (JsonNode reference : cited) {
+            RuleSource.Snippet snippet = byKey.get(text(reference, "sourceId", 80, false));
+            JsonNode line = reference.path("line");
+            if (snippet == null || !line.isIntegralNumber() || !line.canConvertToInt()
+                    || line.asInt() < snippet.location().line() || line.asInt() > snippet.lastLine()) {
+                throw new InvalidRule("evidence points outside the submitted source");
+            }
+            evidence.add(new Evidence(snippet.location().file(), line.asInt(), snippet.target(),
+                    snippet.kind().wireName()));
+        }
+        return new Finding(type, text(rule, "subject", 1000, false), text(rule, "condition", 2000, true),
+                text(rule, "outcome", 2000, false), new ArrayList<>(evidence));
+    }
+
+    private static String text(JsonNode node, String field, int limit, boolean blankAllowed) throws InvalidRule {
         JsonNode value = node.path(field);
         if (!value.isString()) {
-            throw invalid("expected string field " + field);
+            throw new InvalidRule("expected string field " + field);
         }
         String text = value.asString().strip();
         if (text.length() > limit || (!blankAllowed && text.isEmpty())) {
-            throw invalid("invalid value for " + field);
+            throw new InvalidRule("invalid value for " + field);
         }
         return text;
+    }
+
+    /** A single rule failed validation; the reason is a fixed phrase that never quotes model output. */
+    private static final class InvalidRule extends Exception {
+        InvalidRule(String reason) {
+            super(reason, null, false, false);
+        }
     }
 
     private static IOException invalid(String reason) {

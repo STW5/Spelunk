@@ -276,6 +276,9 @@ public class SpelunkService {
             extraction.put("model", data.model());
             extraction.put("extractedAt", data.extractedAt());
             extraction.put("sourceDigest", data.sourceDigest());
+            if (!data.rejected().isEmpty()) {
+                extraction.put("rejectedRules", data.rejected());
+            }
             extractions.add(extraction);
             int ruleNumber = 0;
             for (BusinessRules.Finding finding : data.rules()) {
@@ -333,8 +336,7 @@ public class SpelunkService {
         }
         BusinessRules.Extraction data = readExtraction(route, previous);
         List<RuleVerification.Check> checks = RuleVerification.compare(json, data, mapping, observations);
-        var verified = new BusinessRules.Extraction(
-                data.model(), data.extractedAt(), data.sourceDigest(), data.rules(), checks);
+        var verified = data.withVerifications(checks);
         String payload = json.writeValueAsString(verified);
         store.replaceRules(db, loaded.scanId(), route, previous, payload);
         return rulesResponse(url, List.of(route), Map.of(route, payload));
