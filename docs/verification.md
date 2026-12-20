@@ -62,7 +62,9 @@ java -jar build/libs/spelunk.jar verify-rules 'POST /order/new' \
 java -jar build/libs/spelunk.jar web --spelunk.web.database=build/spelunk.db
 ```
 
-같은 규칙의 모든 매핑이 일치하면 `verified`, 값이 다른 매핑이 하나라도 있으면 `mismatched`로 기록합니다. 매핑하지 않은 규칙은 `extracted`를 유지합니다. 관찰 파일에 기대 필드가 빠졌거나 추출 버전 또는 관찰의 소스 해시가 다르면 가져오기를 거부합니다. 성공한 가져오기는 해당 추출의 이전 매핑 결과를 교체합니다. 재스캔과 재추출은 이전 판정을 초기화합니다.
+추출 단계에서 유형, 근거 개수(1~16), 인용 범위, 필드 값이 맞지 않는 규칙은 저장하지 않습니다. 제외한 규칙은 `rules`, 웹 API, MCP `get_business_rules` 응답의 `extractions[].rejectedRules`에 응답 내 번호(`responseIndex`)와 사유(`reason`)로 남습니다. 저장된 규칙 번호는 제외 후 다시 매기므로 매핑에는 저장된 `ruleNumber`를 사용합니다. 제외 기록은 모델 오해석 사례로 [분석 품질](analysis-quality.md) 측정에 활용합니다.
+
+같은 규칙의 모든 매핑이 일치하면 `verified`, 값이 다른 매핑이 하나라도 있으면 `mismatched`로 기록합니다. 매핑하지 않은 규칙은 `extracted`를 유지합니다. 관찰 파일에 기대 필드가 빠졌거나 추출 버전 또는 관찰의 소스 해시가 다르면 가져오기를 거부합니다. 성공한 가져오기는 해당 추출의 이전 매핑 결과를 교체하며 제외 기록은 유지합니다. 재스캔과 재추출은 이전 판정을 초기화합니다.
 
 이 상태는 기록된 조건과 필드의 일치 여부입니다. 화면 렌더링과 모든 입력 조합은 이 테스트의 범위 밖입니다. 기대값의 의미와 관찰 파일의 출처는 운영자가 검토합니다. [판정 방식의 근거](adr/0003-characterization-evidence.md)
 
