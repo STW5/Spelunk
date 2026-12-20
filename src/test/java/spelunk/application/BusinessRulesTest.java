@@ -190,6 +190,88 @@ class BusinessRulesTest {
         assertEquals(fresh, json(service.businessRules(db, ROUTE)));
     }
 
+    @Test
+    void savesEvidenceBackedRulesAndRecordsTheRejectedOnes() throws IOException {
+        model.answer = prompt -> {
+            JsonNode good = rule(valid(prompt));
+            String key = evidence(prompt).get(0).path("key").asString();
+            int line = evidence(prompt).get(0).path("location").path("line").asInt();
+            Map<String, Object> tooMany = Map.of("type", "branch", "subject", "pets", "condition", "", "outcome", "x",
+                    "evidence", java.util.Collections.nCopies(17, Map.of("sourceId", key, "line", line)));
+            Map<String, Object> unsubmitted = Map.of("type", "output", "subject", "pets", "condition", "",
+                    "outcome", "y", "evidence", List.of(Map.of("sourceId", "missing-source", "line", 1)));
+            return JSON.writeValueAsString(Map.of("rules", List.of(tooMany, good, unsubmitted, "not a rule", good)));
+        };
+
+        JsonNode result = json(service.extractRules(db, ROUTE));
+        JsonNode rules = result.path("rules");
+        assertEquals(2, rules.size());
+        assertEquals(1, rules.get(0).path("ruleNumber").asInt());
+        assertEquals(2, rules.get(1).path("ruleNumber").asInt());
+        JsonNode rejected = result.path("extractions").get(0).path("rejectedRules");
+        assertEquals(3, rejected.size());
+        assertEquals(1, rejected.get(0).path("responseIndex").asInt());
+        assertEquals("a rule must cite between 1 and 16 evidence locations", rejected.get(0).path("reason").asString());
+        assertEquals(3, rejected.get(1).path("responseIndex").asInt());
+        assertEquals("evidence points outside the submitted source", rejected.get(1).path("reason").asString());
+        assertEquals(4, rejected.get(2).path("responseIndex").asInt());
+        assertEquals("expected a rule object", rejected.get(2).path("reason").asString());
+        assertEquals(result, json(new SpelunkService(new Store(), model, JSON).businessRules(db, ROUTE)));
+
+        JsonNode extraction = result.path("extractions").get(0);
+        Path mapping = mapping(extraction, List.of(check(1, "valid", Map.of("orders", 1))));
+        Path observations = observations(extraction.path("sourceDigest").asString(),
+                List.of(Map.of("id", "valid", "observed", Map.of("orders", 1))));
+        JsonNode verified = json(service.verifyRules(db, ROUTE, mapping, observations));
+        assertEquals("verified", verified.path("rules").get(0).path("status").asString());
+        assertEquals(rejected, verified.path("extractions").get(0).path("rejectedRules"));
+    }
+
+    @Test
+    void omitsRejectedRulesWhenEveryRuleIsValid() throws IOException {
+        assertFalse(json(service.extractRules(db, ROUTE)).path("extractions").get(0).has("rejectedRules"));
+    }
+
+    @Test
+    void rejectsTheWholeResponseWhenNoRuleOrTheStructureIsValid() throws IOException {
+        JsonNode saved = json(service.extractRules(db, ROUTE));
+        model.answer = prompt -> JSON.writeValueAsString(Map.of("rules", List.of(
+                rule(response("missing-source", 1)), "not a rule")));
+        assertEquals("rules were not saved: evidence points outside the submitted source",
+                assertThrows(IOException.class, () -> service.extractRules(db, ROUTE)).getMessage());
+
+        model.answer = prompt -> JSON.writeValueAsString(Map.of("rules", "not an array"));
+        assertEquals("rules were not saved: expected a rules array",
+                assertThrows(IOException.class, () -> service.extractRules(db, ROUTE)).getMessage());
+
+        model.answer = prompt -> JSON.writeValueAsString(
+                Map.of("rules", java.util.Collections.nCopies(257, rule(valid(prompt)))));
+        assertEquals("rules were not saved: expected at most 256 rules",
+                assertThrows(IOException.class, () -> service.extractRules(db, ROUTE)).getMessage());
+        assertEquals(saved, json(service.businessRules(db, ROUTE)));
+    }
+
+    @Test
+    void readsExtractionsSavedBeforeRejectedRulesWereRecorded() throws IOException {
+        Analysis.Route route = new Store().load(db).routes().stream()
+                .filter(r -> r.httpMethod().equals("GET") && r.path().equals("/pets")).findFirst().orElseThrow();
+        String scanId = new Store().meta(db).get("scan_id");
+        String legacy = JSON.writeValueAsString(Map.of("model", "legacy", "extractedAt", "2026-11-29T00:00:00Z",
+                "sourceDigest", "d", "rules", List.of(Map.of("type", "output", "subject", "pets", "condition", "",
+                        "outcome", "returns", "evidence", List.of(Map.of("file", "PetController.java", "line", 1,
+                                "target", "t", "kind", "source"))))));
+        new Store().saveRules(db, scanId, route, legacy);
+
+        JsonNode read = json(service.businessRules(db, ROUTE));
+        assertEquals("legacy", read.path("extractions").get(0).path("model").asString());
+        assertFalse(read.path("extractions").get(0).has("rejectedRules"));
+        assertEquals(1, read.path("rules").size());
+    }
+
+    private static JsonNode rule(String response) {
+        return JSON.readTree(response).path("rules").get(0);
+    }
+
     private Path mapping(JsonNode extraction, List<Map<String, Object>> checks) throws IOException {
         Path path = Files.createTempFile(directory, "mapping", ".json");
         return Files.writeString(path, JSON.writeValueAsString(Map.of(
